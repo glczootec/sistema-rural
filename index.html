@@ -14,7 +14,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "6cec84e750a1";</script>
+<script>window.R_VERSAO = "530d5e0c38d1";</script>
 
 <style>
 :root {
@@ -258,6 +258,22 @@ table.estoque td:first-child { white-space: normal; overflow-wrap: anywhere; }
   table.estoque { font-size: .76rem; }
   table.estoque th, table.estoque td { padding: 5px 2px; }
 }
+
+/* ---------- Entregas do espelho ---------- */
+.entrega { display: flex; gap: 12px; align-items: flex-start; background: var(--card); border: 1px solid var(--borda); border-radius: var(--raio); padding: 14px; margin: 0 0 8px; cursor: pointer; }
+.entrega:has(input:checked) { border-color: var(--pri); }
+.entrega > span { flex: 1; min-width: 0; }
+.entrega small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.entrega small.txt-aviso { color: var(--aviso); }
+.entrega.travada { opacity: .65; cursor: not-allowed; }
+.editar-espelho { margin-top: 12px; }
+.editar-espelho summary { cursor: pointer; padding: 10px 0; color: var(--pri); }
+.soma-entregas { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 2px; }
+.doc-entregas { width: 100%; border-collapse: collapse; margin: 0 0 10px; font-size: .82rem; }
+.doc-entregas th, .doc-entregas td { border: 1px solid #d6d6d6; padding: 4px 5px; text-align: left; vertical-align: top; }
+.doc-entregas th { background: #f2f2f2; font-size: .72rem; }
+.doc-entregas td:first-child, .doc-entregas td:last-child { white-space: nowrap; }
+.doc-entregas th:last-child, .doc-entregas td:last-child { text-align: right; }
 
 /* ---------- Relatório de compras e vendas ---------- */
 table.cv { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
@@ -1677,8 +1693,9 @@ R.telas.detalheLanc = function (l) {
   if (l.tipo === 'venda' && (l.espelho || l.status === 'aguardando_nota')) {
     html += '<div class="card"><h2>Nota fiscal</h2>' + (l.espelho ?
       '<p>Espelho nº ' + l.espelho.numero + (l.espelho.versao > 1 ? ' (versão ' + l.espelho.versao + ')' : '') + ' ' + R.seloEspelho(l.espelho) + '</p>' +
+      (l.espelho.entregas > 1 ? '<p class="muted">Este espelho reúne ' + l.espelho.entregas + ' entregas.</p>' : '') +
       '<div class="botoes"><button class="btn primario" data-act="abrirEspelho" data-id="' + R.esc(l.espelho.id) + '">Ver espelho</button></div>' :
-      '<p class="muted">Gere o espelho para o cliente conferir antes da emissão da nota.</p><div class="botoes"><button class="btn primario" data-act="gerarEspelho" data-lanc="' + R.esc(l.id) + '">Gerar espelho de nota</button></div>') +
+      '<p class="muted">Gere o espelho para o cliente conferir antes da emissão da nota.</p><div class="botoes"><button class="btn primario" data-act="gerarEspelho" data-lanc="' + R.esc(l.id) + '">Gerar espelho de nota</button><button class="btn" data-act="escolherEntregas" data-lanc="' + R.esc(l.id) + '">Juntar com outras entregas</button></div>') +
       '</div>';
   }
   html += '<div class="botoes"><button class="btn" data-act="voltarLancs">Voltar</button>' +
@@ -1753,23 +1770,39 @@ R.telas.notas = function () {
       ['Aprovados – falta registrar a nota', p.filter(function (x) { return x.espelho && x.espelho.situacao === 'aprovado'; })]
     ];
     var html = '<div class="titulo-linha"><h1>Notas e espelhos</h1></div>' +
-      '<p class="muted">Vendas para clientes cadastrados só entram no faturamento depois que a nota fiscal é registrada.</p>';
+      '<p class="muted">Vendas para clientes cadastrados só entram no faturamento depois que a nota fiscal é registrada.</p>' +
+      (p.length > 1 ? '<div class="botoes"><button class="btn primario" data-act="escolherEntregas">Juntar entregas em um espelho</button></div>' : '');
     var algum = false;
     grupos.forEach(function (g) {
       if (!g[1].length) return;
       algum = true;
-      html += '<h2 class="grupo">' + g[0] + ' <span class="cont">' + g[1].length + '</span></h2>' + g[1].map(R.cartaoNota).join('');
+      var cartoes = R.porEspelho(g[1]);
+      html += '<h2 class="grupo">' + g[0] + ' <span class="cont">' + cartoes.length + '</span></h2>' + cartoes.map(R.cartaoNota).join('');
     });
     if (!algum) html += '<div class="card"><p class="muted">Nenhuma venda aguardando nota fiscal.</p></div>';
-    if (r.emitidas.length) html += '<h2 class="grupo">Notas registradas recentemente</h2>' + r.emitidas.map(R.cartaoNota).join('');
+    if (r.emitidas.length) html += '<h2 class="grupo">Notas registradas recentemente</h2>' + R.porEspelho(r.emitidas).map(R.cartaoNota).join('');
     R.pintar(html);
   });
 };
 
+// Entregas que estão no mesmo espelho viram um cartão só.
+R.porEspelho = function (lista) {
+  var mapa = {}, out = [];
+  lista.forEach(function (x) {
+    var g = x.espelho && mapa[x.espelho.id];
+    if (g) { g.n++; g.total += x.total; if (x.data < g.data) g.data = x.data; if (x.data > g.ate) g.ate = x.data; return; }
+    g = { id: x.id, pessoaNome: x.pessoaNome, espelho: x.espelho, total: x.total, data: x.data, ate: x.data, n: 1 };
+    if (x.espelho) mapa[x.espelho.id] = g;
+    out.push(g);
+  });
+  return out;
+};
+R.textoEntregas = function (n, de, ate) { return n + ' entregas' + (de === ate ? ' de ' + R.fmtData(de) : ', de ' + R.fmtData(de) + ' a ' + R.fmtData(ate)); };
+
 R.cartaoNota = function (x) {
-  var acao = x.espelho ? 'data-act="abrirEspelho" data-id="' + R.esc(x.espelho.id) + '"' : 'data-act="gerarEspelho" data-lanc="' + R.esc(x.id) + '"';
+  var acao = x.espelho ? 'data-act="abrirEspelho" data-id="' + R.esc(x.espelho.id) + '"' : 'data-act="escolherEntregas" data-lanc="' + R.esc(x.id) + '"';
   return '<button class="item" ' + acao + '><div class="lanc-linha"><b>' + R.esc(x.pessoaNome) + '</b><b class="valor">' + R.fmtR(x.total) + '</b></div>' +
-    '<small>Venda de ' + R.fmtData(x.data) + (x.espelho ? ' · espelho nº ' + x.espelho.numero + (x.espelho.versao > 1 ? ' (versão ' + x.espelho.versao + ')' : '') : '') + '</small>' +
+    '<small>' + (x.n > 1 ? R.textoEntregas(x.n, x.data, x.ate) : 'Venda de ' + R.fmtData(x.data)) + (x.espelho ? ' · espelho nº ' + x.espelho.numero + (x.espelho.versao > 1 ? ' (versão ' + x.espelho.versao + ')' : '') : '') + '</small>' +
     (x.espelho ? R.seloEspelho(x.espelho) : '<span class="selo">Toque para gerar o espelho</span>') + '</button>';
 };
 
@@ -1781,26 +1814,111 @@ R.abrirEspelho = function (id) {
   return R.exec('abrirEspelho', { empresaId: R.empresa.id, espelhoId: id }).then(function (r) { R.ir('espelho', r); });
 };
 
-R.gerarEspelho = function (lancId) {
-  return R.exec('gerarEspelho', { empresaId: R.empresa.id, lancamentoId: lancId }).then(function (r) {
+// alvo = id da venda, ou { lancamentoIds, espelhoId, pessoaId } quando as entregas foram escolhidas
+R.gerarEspelho = function (alvo) {
+  var p = typeof alvo === 'string' ? { lancamentoId: alvo } : { lancamentoIds: alvo.lancamentoIds, espelhoId: alvo.espelhoId };
+  p.empresaId = R.empresa.id;
+  return R.exec('gerarEspelho', p).then(function (r) {
     R.toast('Espelho gerado.');
     R.ir('espelho', { espelho: r.espelho, anteriores: [] });
   }, function (e) {
     if (e.tratado) throw e;
     // Leva direto ao cadastro que falta completar
     if (/dados do emitente/.test(e.message)) {
-      R.toast(e.message, true); R.voltarParaEspelho = lancId; R.ir('formEmitente'); e.tratado = true;
+      R.toast(e.message, true); R.voltarParaEspelho = alvo; R.ir('formEmitente'); e.tratado = true;
     } else if (/cadastro do cliente/.test(e.message)) {
-      var l = R.porId(R.lancs || [], lancId), cli = l ? R.porId(R.cad.clientes, l.pessoaId) : null;
+      var l = R.porId(R.lancs || [], alvo), pid = alvo.pessoaId || (l && l.pessoaId), cli = pid ? R.porId(R.cad.clientes, pid) : null;
       R.toast(e.message, true);
-      if (cli) { R.retorno = { campo: 'espelho', lancId: lancId }; R.ir('formCliente', cli); }
+      if (cli) { R.retorno = { campo: 'espelho', lancId: alvo }; R.ir('formCliente', cli); }
       e.tratado = true;
     }
     throw e;
   });
 };
 
+// ---------- Escolher as entregas do espelho ----------
+// Abre a partir de uma venda (data-lanc), de um espelho (data-id) ou da lista (o cliente é escolhido na tela).
+R.acoes.escolherEntregas = function (el) {
+  var lancId = el.dataset.lanc, espId = el.dataset.id;
+  return R.exec('listarNotas', { empresaId: R.empresa.id }).then(function (r) {
+    var c = { pend: r.pendentes, marcadas: {}, espelho: null, pessoaId: '' };
+    r.pendentes.forEach(function (x) {
+      var sim = espId ? x.espelho && x.espelho.id === espId : x.id === lancId;
+      if (!sim) return;
+      c.marcadas[x.id] = true; c.pessoaId = x.pessoaId;
+      if (espId) c.espelho = x.espelho;
+    });
+    if (lancId && r.pendentes.filter(function (x) { return x.pessoaId === c.pessoaId; }).length < 2) return R.gerarEspelho(lancId);
+    R.escolha = c;
+    R.ir('escolherEntregas');
+  });
+};
+
+R.telas.escolherEntregas = function () {
+  var c = R.escolha, clientes = {}, ordem = [];
+  c.pend.forEach(function (x) {
+    if (!clientes[x.pessoaId]) { clientes[x.pessoaId] = { id: x.pessoaId, nome: x.pessoaNome, n: 0 }; ordem.push(clientes[x.pessoaId]); }
+    clientes[x.pessoaId].n++;
+  });
+  if (!c.pessoaId && ordem.length === 1) c.pessoaId = ordem[0].id;
+  if (!c.pessoaId) {
+    ordem.sort(function (a, b) { return a.nome.localeCompare(b.nome, 'pt-BR'); });
+    R.pintar('<h1>De qual cliente?</h1><p class="muted">Um espelho reúne entregas de um cliente só.</p>' + ordem.map(function (x) {
+      return '<button class="item" data-act="clienteEntregas" data-id="' + R.esc(x.id) + '"><b>' + R.esc(x.nome) + '</b><small>' + (x.n === 1 ? '1 entrega' : x.n + ' entregas') + ' sem nota fiscal</small></button>';
+    }).join('') + '<div class="botoes"><button class="btn" data-act="irNotas">Voltar</button></div>');
+    return;
+  }
+  var lista = c.pend.filter(function (x) { return x.pessoaId === c.pessoaId; });
+  R.pintar('<h1>' + (c.espelho ? 'Entregas do espelho nº ' + c.espelho.numero : 'Escolher entregas') + '</h1>' +
+    '<p class="muted"><b>' + R.esc(clientes[c.pessoaId].nome) + '</b> · marque as entregas que vão juntas neste espelho.</p>' +
+    '<form data-form="entregas" id="formEntregas" novalidate><div class="msg" hidden></div>' + lista.map(function (x) {
+      var outro = x.espelho && (!c.espelho || x.espelho.id !== c.espelho.id) ? x.espelho : null;
+      var travada = outro && outro.situacao === 'aprovado' && R.usuario.perfil !== 'contador';
+      return '<label class="entrega' + (travada ? ' travada' : '') + '"><input type="checkbox" name="ids" value="' + R.esc(x.id) + '"' + (c.marcadas[x.id] ? ' checked' : '') + (travada ? ' disabled' : '') + '>' +
+        '<span><span class="lanc-linha"><b>' + R.fmtData(x.data) + '</b><b class="valor">' + R.fmtR(x.total) + '</b></span><small>' +
+        x.itens.map(function (i) { var it = R.porId(R.cad.itens, i[0]); return R.fmtNum(i[1]) + ' ' + R.esc(it ? it.unidade + ' ' + it.nome : '?'); }).join(', ') + '</small>' +
+        (outro ? '<small class="txt-aviso">' + (travada ? 'Já aprovada no espelho nº ' + outro.numero + '. Só o contador pode mudar.' : 'Está no espelho nº ' + outro.numero + '. Se marcar, ela sai de lá.') + '</small>' : '') + '</span></label>';
+    }).join('') +
+    '<div class="soma-entregas"><span id="somaEntregas"></span><button type="button" class="btn link" data-act="marcarEntregas">Marcar todas</button></div>' +
+    '<div class="botoes"><button type="button" class="btn" data-act="voltarEntregas">Cancelar</button><button class="btn primario">' + (c.espelho ? 'Atualizar espelho' : 'Gerar espelho') + '</button></div></form>');
+  R.somarEntregas();
+};
+R.acoes.clienteEntregas = function (el) { R.escolha.pessoaId = el.dataset.id; R.ir('escolherEntregas'); };
+R.acoes.voltarEntregas = function () { if (R.escolha.espelho) R.ir('espelho', R.espAtual); else R.ir('notas'); };
+R.caixasEntregas = function () { return [].slice.call(document.querySelectorAll('#formEntregas input[name=ids]:not(:disabled)')); };
+R.acoes.marcarEntregas = function () {
+  var cx = R.caixasEntregas(), todas = cx.every(function (x) { return x.checked; });
+  cx.forEach(function (x) { x.checked = !todas; });
+  R.somarEntregas();
+};
+R.somarEntregas = function () {
+  var cx = R.caixasEntregas(), m = cx.filter(function (x) { return x.checked; });
+  var total = m.reduce(function (s, x) { return s + R.porId(R.escolha.pend, x.value).total; }, 0);
+  R.el('somaEntregas').innerHTML = (m.length === 1 ? '1 entrega' : m.length + ' entregas') + ' · <b>' + R.fmtR(total) + '</b>';
+  document.querySelector('[data-act=marcarEntregas]').textContent = cx.length && m.length === cx.length ? 'Desmarcar todas' : 'Marcar todas';
+};
+document.addEventListener('change', function (ev) { if (ev.target.closest && ev.target.closest('#formEntregas')) R.somarEntregas(); });
+
+R.forms.entregas = function () {
+  var c = R.escolha, ids = R.caixasEntregas().filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+  if (!ids.length) return Promise.reject(new Error('Marque pelo menos uma entrega.'));
+  var antes = Object.keys(c.marcadas), e = c.espelho;
+  if (e && e.situacao !== 'rascunho' && antes.length === ids.length && ids.every(function (id) { return c.marcadas[id]; })) {
+    R.toast('As entregas continuam as mesmas.');
+    return R.ir('espelho', R.espAtual);
+  }
+  var aprovado = (e && e.situacao === 'aprovado') || ids.some(function (id) { var x = R.porId(c.pend, id).espelho; return x && x.situacao === 'aprovado'; });
+  if (aprovado && !confirm('O cliente já aprovou um espelho com estas entregas. Se continuar, ele precisará aprovar o novo espelho. Continuar?')) return;
+  return R.gerarEspelho({ lancamentoIds: ids, espelhoId: e ? e.id : '', pessoaId: c.pessoaId });
+};
+
 // ---------- Documento do espelho ----------
+R.linhasPagamento = function (d) {
+  var um = function (p) { return R.rotulo(R.FORMAS, p.formaPagamento) + ' · ' + (p.condicao === 'prazo' ? 'a prazo' : 'à vista'); };
+  return d.pagamentos && d.pagamentos.length > 1 ? d.pagamentos.map(function (p) { return um(p) + ' – ' + R.fmtR(p.total); }) : [um(d)];
+};
+R.itensEntrega = function (en) { return en.itens.map(function (i) { return R.fmtNum(i[1]) + ' ' + i[2] + ' ' + i[0]; }).join(', '); };
+
 R.blocoPessoa = function (titulo, p) {
   return '<div class="doc-bloco"><h4>' + titulo + '</h4><b>' + R.esc(p.nome) + '</b><br>' + (p.nomeFantasia ? 'Nome fantasia: ' + R.esc(p.nomeFantasia) + '<br>' : '') +
     'CPF/CNPJ: ' + R.esc(R.fmtDoc(p.documento)) + (p.inscricaoEstadual ? ' · IE: ' + R.esc(p.inscricaoEstadual) : '') + '<br>' +
@@ -1811,7 +1929,7 @@ R.blocoPessoa = function (titulo, p) {
 R.docEspelho = function (e) {
   var d = JSON.parse(e.dados);
   return '<article class="doc-espelho"><div class="doc-marca">ESPELHO – SEM VALOR FISCAL</div>' +
-    '<div class="doc-topo"><div><b>Espelho de nota nº ' + e.numero + '</b>' + (e.versao > 1 ? ' (versão ' + e.versao + ')' : '') + '</div><div>Venda de ' + R.fmtData(d.data) + '</div></div>' +
+    '<div class="doc-topo"><div><b>Espelho de nota nº ' + e.numero + '</b>' + (e.versao > 1 ? ' (versão ' + e.versao + ')' : '') + '</div><div>' + (d.entregas ? R.textoEntregas(d.entregas.length, d.entregas[0].data, d.data) : 'Venda de ' + R.fmtData(d.data)) + '</div></div>' +
     '<div class="doc-pessoas">' + R.blocoPessoa('Emitente', d.emitente) + R.blocoPessoa('Destinatário', d.destinatario) + '</div>' +
     '<table class="doc-itens"><thead><tr><th>Produto</th><th>NCM</th><th>CFOP</th><th>Un.</th><th>Qtd.</th><th>Valor unit.</th><th>Total</th></tr></thead><tbody>' +
     d.itens.map(function (i) {
@@ -1821,7 +1939,10 @@ R.docEspelho = function (e) {
     '<table class="doc-totais"><tr><td>Total dos produtos</td><td>' + R.fmtR(d.valorItens) + '</td></tr>' +
     (d.frete ? '<tr><td>Frete</td><td>' + R.fmtR(d.frete) + '</td></tr>' : '') + (d.acrescimos ? '<tr><td>Outras despesas</td><td>' + R.fmtR(d.acrescimos) + '</td></tr>' : '') +
     (d.desconto ? '<tr><td>Desconto</td><td>− ' + R.fmtR(d.desconto) + '</td></tr>' : '') + '<tr class="forte"><td>Valor total da nota</td><td>' + R.fmtR(d.total) + '</td></tr></table>' +
-    '<div class="doc-bloco"><h4>Pagamento</h4>' + R.esc(R.rotulo(R.FORMAS, d.formaPagamento)) + ' · ' + (d.condicao === 'prazo' ? 'a prazo' : 'à vista') +
+    (d.entregas ? '<table class="doc-entregas"><thead><tr><th>Entrega</th><th>Produtos</th><th>Valor</th></tr></thead><tbody>' + d.entregas.map(function (en) {
+      return '<tr><td>' + R.fmtData(en.data) + '</td><td>' + R.esc(R.itensEntrega(en)) + '</td><td>' + R.fmtR(en.total) + '</td></tr>';
+    }).join('') + '</tbody></table>' : '') +
+    '<div class="doc-bloco"><h4>Pagamento</h4>' + R.linhasPagamento(d).map(R.esc).join('<br>') +
     (d.parcelas.length ? '<br>' + d.parcelas.map(function (p) { return p.numero + 'ª: ' + R.fmtData(p.vencimento) + ' – ' + R.fmtR(p.valor); }).join('<br>') : '') + '</div>' +
     (d.observacao ? '<div class="doc-bloco"><h4>Observação</h4>' + R.esc(d.observacao) + '</div>' : '') +
     '<div class="doc-assinatura"><div>Conferido e aprovado por: ______________________________</div><div>Data: ____/____/______ &nbsp; Assinatura: ______________________</div></div>' +
@@ -1841,8 +1962,7 @@ R.telas.espelho = function (r) {
       '<div class="botoes"><button class="btn primario" data-act="irNota">Registrar nota fiscal</button><button class="btn" data-act="imprimirEspelho">Imprimir</button></div>';
   } else if (e.situacao === 'recusado') {
     acoes = '<div class="alerta erro"><b>Recusado pelo cliente:</b> ' + R.esc(e.recusaMotivo) + '</div>' +
-      '<p class="muted">Corrija a venda e gere o espelho de novo.</p><div class="botoes"><button class="btn primario" data-act="editarVendaEspelho">Corrigir a venda</button>' +
-      '<button class="btn" data-act="gerarEspelho" data-lanc="' + R.esc(e.lancamentoId) + '">Gerar espelho de novo</button></div>';
+      '<p class="muted">Corrija a venda e gere o espelho de novo.</p><div class="botoes"><button class="btn primario" data-act="gerarEspelho" data-lanc="' + R.esc(e.lancamentoId) + '">Gerar espelho de novo</button></div>';
   } else if (e.situacao === 'rascunho') {
     acoes = '<div class="alerta aviso">A venda foi alterada depois deste espelho. Gere o espelho atualizado e peça uma nova aprovação ao cliente.</div>' +
       '<div class="botoes"><button class="btn primario" data-act="gerarEspelho" data-lanc="' + R.esc(e.lancamentoId) + '">Gerar espelho atualizado</button></div>';
@@ -1853,6 +1973,7 @@ R.telas.espelho = function (r) {
       (R.usuario.perfil === 'contador' ? '<button class="btn perigo" data-act="cancelarNota">Cancelar registro da nota</button>' : '') + '</div>' +
       (R.usuario.perfil === 'contador' ? '<p class="muted">"Cancelar registro da nota" é visível só para o contador.</p>' : '<p class="muted">Se algum dado da nota estiver errado, fale com o escritório de contabilidade.</p>');
   }
+  if (e.situacao !== 'emitida' && (e.situacao !== 'aprovado' || R.usuario.perfil === 'contador')) acoes += R.editarEspelho(e);
   // Só o contador (usuário mestre) pode voltar uma aprovação ou recusa para "aguardando aprovação".
   if (R.usuario.perfil === 'contador' && (e.situacao === 'aprovado' || e.situacao === 'recusado')) {
     acoes += '<div class="botoes"><button class="btn perigo" data-act="desfazerDecisao">' + (e.situacao === 'aprovado' ? 'Desfazer aprovação' : 'Desfazer recusa') + '</button></div>' +
@@ -1868,14 +1989,26 @@ R.telas.espelho = function (r) {
     '<div class="botoes"><button class="btn" data-act="irNotas">Voltar para notas</button></div></div>');
 };
 
+// Trocar as entregas do espelho ou corrigir uma delas
+R.editarEspelho = function (e) {
+  var d = JSON.parse(e.dados), ids = (e.lancamentoIds || e.lancamentoId).split(',');
+  var entregas = (d.entregas || [{ id: e.lancamentoId, data: d.data, total: d.total }]).filter(function (en) { return ids.indexOf(en.id) >= 0; });
+  return '<div class="card editar-espelho"><h2>Editar o espelho</h2><div class="botoes"><button class="btn" data-act="escolherEntregas" data-id="' + R.esc(e.id) + '">Escolher as entregas</button></div>' +
+    '<details><summary>Mudar quantidade, preço ou vencimento</summary>' + entregas.map(function (en) {
+      return '<button class="item" data-act="editarVendaEspelho" data-lanc="' + R.esc(en.id) + '" data-mes="' + en.data.slice(0, 7) + '"><div class="lanc-linha"><b>Venda de ' + R.fmtData(en.data) + '</b><b class="valor">' + R.fmtR(en.total) + '</b></div><small>Toque para corrigir a venda</small></button>';
+    }).join('') + '</details></div>';
+};
+
 R.acoes.imprimirEspelho = function () { window.print(); };
 
 R.textoWhats = function (e) {
   var d = JSON.parse(e.dados);
-  var t = 'ESPELHO DE NOTA Nº ' + e.numero + ' – SEM VALOR FISCAL\n\n' + d.emitente.nome + ' → ' + d.destinatario.nome + '\nVenda de ' + R.fmtData(d.data) + '\n\n' +
+  var t = 'ESPELHO DE NOTA Nº ' + e.numero + ' – SEM VALOR FISCAL\n\n' + d.emitente.nome + ' → ' + d.destinatario.nome + '\n' + (d.entregas ? R.textoEntregas(d.entregas.length, d.entregas[0].data, d.data) : 'Venda de ' + R.fmtData(d.data)) + '\n\n' +
     d.itens.map(function (i) { return '• ' + i.nome + ': ' + R.fmtNum(i.quantidade) + ' ' + i.unidade + ' × ' + R.fmtR(Math.round(i.valorUnitario * 100)) + ' = ' + R.fmtR(i.valorTotal); }).join('\n') +
     (d.frete ? '\nFrete: ' + R.fmtR(d.frete) : '') + (d.acrescimos ? '\nOutras despesas: ' + R.fmtR(d.acrescimos) : '') + (d.desconto ? '\nDesconto: −' + R.fmtR(d.desconto) : '') +
-    '\n*Total: ' + R.fmtR(d.total) + '*\n\nPagamento: ' + R.rotulo(R.FORMAS, d.formaPagamento) + (d.condicao === 'prazo' ? ' a prazo' : ' à vista') +
+    '\n*Total: ' + R.fmtR(d.total) + '*' +
+    (d.entregas ? '\n\nEntregas:\n' + d.entregas.map(function (en) { return R.fmtData(en.data) + ': ' + R.itensEntrega(en) + ' = ' + R.fmtR(en.total); }).join('\n') : '') +
+    '\n\nPagamento: ' + R.linhasPagamento(d).join('; ') +
     (d.parcelas.length ? '\n' + d.parcelas.map(function (p) { return p.numero + 'ª parcela: ' + R.fmtData(p.vencimento) + ' – ' + R.fmtR(p.valor); }).join('\n') : '') +
     '\n\nPor favor, confira e responda se está tudo certo para emitirmos a nota fiscal.';
   return t;
@@ -1889,13 +2022,12 @@ R.acoes.whatsEspelho = function () {
 };
 R.digitos = function (v) { return String(v || '').replace(/\D/g, ''); };
 
-R.acoes.editarVendaEspelho = function () {
-  var lid = R.espAtual.espelho.lancamentoId, l = R.porId(R.lancs || [], lid);
+R.acoes.editarVendaEspelho = function (el) {
+  var lid = el.dataset.lanc, l = R.porId(R.lancs || [], lid);
   var abrir = function (lanc) { R.ir('lancar', { editar: lanc }); };
   if (l) return abrir(l);
   // a venda pode ser de outro mês: busca pelo mês da data do espelho
-  var mes = JSON.parse(R.espAtual.espelho.dados).data.slice(0, 7);
-  return R.carregarMes(mes).then(function (lancs) { var x = R.porId(lancs, lid); if (x) abrir(x); else R.toast('Venda não encontrada.', true); });
+  return R.carregarMes(el.dataset.mes).then(function (lancs) { var x = R.porId(lancs, lid); if (x) abrir(x); else R.toast('Venda não encontrada.', true); });
 };
 
 R.acoes.desfazerDecisao = function () {
@@ -3070,7 +3202,7 @@ var TELAS_COM_NAV_R = {
   inicio: 'inicio', lancamentos: 'lancamentos', detalheLanc: 'lancamentos', lancar: 'lancamentos',
   financeiro: 'financeiro', formBaixa: 'financeiro', formMovimento: 'financeiro',
   relatorios: 'relatorios', configRateio: 'relatorios', estoque: 'mais', formContagem: 'mais', detalheContagem: 'mais',
-  notas: 'mais', espelho: 'mais', formAprovacao: 'mais', formRecusa: 'mais', formNota: 'mais', formEmitente: 'mais',
+  notas: 'mais', espelho: 'mais', escolherEntregas: 'mais', formAprovacao: 'mais', formRecusa: 'mais', formNota: 'mais', formEmitente: 'mais',
   cadastros: 'mais', formItem: 'mais', formCliente: 'mais', formFornecedor: 'mais', formContaFin: 'mais',
   mais: 'mais', escritorio: 'mais', plano: 'mais', formConta: 'mais', empresas: 'mais', formEmpresa: 'mais', fechamento: 'mais',
   usuarios: 'mais', formUsuario: 'mais', senhaGerada: 'mais', conta: 'mais', contaContador: 'mais', velocidade: 'mais', escolher: '', semEmpresa: ''
