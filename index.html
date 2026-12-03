@@ -14,7 +14,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "530d5e0c38d1";</script>
+<script>window.R_VERSAO = "913938b0b13c";</script>
+<link rel="preconnect" href="https://script.google.com" crossorigin>
+<link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 
 <style>
 :root {
@@ -507,6 +509,7 @@ R.tratarResposta = function (txt) {
 };
 
 R.chamar = function (acao, payload, prazoMs) {
+  R.ultimaChamada = Date.now();
   var corpo = JSON.stringify(payload || {});
   // Versão site: fala com o Google sem cookies, então várias contas Google no navegador não atrapalham.
   if (window.R_API) {
@@ -541,7 +544,81 @@ R.chamar = function (acao, payload, prazoMs) {
 // Ações que só leem dados: as demais (gravações) apagam o que estava guardado nas telas.
 R.LEITURAS = ['ping', 'eu', 'abrirEmpresa', 'dadosEmpresa', 'listarLancamentos', 'listarAbertos', 'listarMovimentos', 'fluxoCaixa',
   'listarNotas', 'abrirEspelho', 'listarEmpresas', 'listarUsuarios', 'dadosRelatorios', 'listarEstoque'];
-R.cacheDados = {};
+R.cacheDados = {}; // chave -> { r, txt, acao, payload, em }
+R.buscas = {};     // consultas em andamento, para não pedir a mesma coisa duas vezes
+R.nGrava = 0;      // muda a cada gravação: uma consulta que começou antes não sobrescreve dados mais novos
+R.FRESCO_MS = 30000; // dado recebido há menos tempo que isso é mostrado sem perguntar de novo ao servidor
+
+R.guardarDados = function (chave, acao, payload, r) {
+  var txt = JSON.stringify(r);
+  R.cacheDados[chave] = { r: r, txt: txt, acao: acao, payload: payload, em: Date.now() };
+  R.agendarCopia();
+};
+R.esquecerDados = function () { R.cacheDados = {}; R.buscas = {}; R.sinc = null; R.nGrava++; };
+
+// ---------- Várias consultas numa ida só ao servidor ----------
+R.consMes = function (E, mes) { return ['lanc:' + E + ':' + mes, 'listarLancamentos', { empresaId: E, mes: mes }]; };
+R.consMov = function (E, mes) { return ['mov:' + E + ':' + mes, 'listarMovimentos', { empresaId: E, mes: mes }]; };
+R.consultasPadrao = function (E) {
+  var mes = R.hoje().slice(0, 7);
+  return [R.consMes(E, mes), R.consMes(E, R.somarMeses(mes + '-01', -1).slice(0, 7)), ['notas:' + E, 'listarNotas', { empresaId: E }], ['abertos:' + E, 'listarAbertos', { empresaId: E }],
+    R.consMov(E, mes), ['fluxo:' + E, 'fluxoCaixa', { empresaId: E }], ['rel:' + E, 'dadosRelatorios', { empresaId: E }], ['estoque:' + E, 'listarEstoque', { empresaId: E }]];
+};
+R.comJunto = function (payload, lista) {
+  var p = {};
+  Object.keys(payload || {}).forEach(function (k) { p[k] = payload[k]; });
+  p._junto = lista.map(function (q) { return { chave: q[0], acao: q[1], payload: q[2] }; });
+  return p;
+};
+// Guarda as respostas que vieram junto. Devolve o que veio (ou null, se o servidor ainda não souber fazer isso).
+R.receberJunto = function (r, lista, trocar) {
+  var j = r._junto;
+  if (!j) return null;
+  delete r._junto;
+  lista.forEach(function (q) {
+    if (!j[q[0]] || q[1] === 'abrirEmpresa') return;
+    var p = q[2], chave = q[0];
+    if (trocar) { p = {}; Object.keys(q[2]).forEach(function (k) { p[k] = q[2][k]; }); p.empresaId = trocar; chave = chave.replace('*', trocar); }
+    R.guardarDados(chave, q[1], p, j[q[0]]);
+  });
+  return j;
+};
+// Depois de gravar: o que a pessoa já tinha aberto volta atualizado na mesma resposta.
+// Consultas muito grandes ficam para quando a tela for aberta, para não atrasar o salvamento.
+R.paraAtualizar = function (E, mais) {
+  var lista = (mais || []).slice(), tem = {};
+  lista.forEach(function (q) { tem[q[0]] = true; });
+  R.consultasPadrao(E).concat(Object.keys(R.cacheDados).map(function (k) { var c = R.cacheDados[k]; return [k, c.acao, c.payload]; })).forEach(function (q) {
+    var c = R.cacheDados[q[0]];
+    if (tem[q[0]] || lista.length >= 16 || q[0].indexOf(':' + E) < 0 || (c && c.txt.length > 300000)) return;
+    tem[q[0]] = true;
+    lista.push(q);
+  });
+  return lista;
+};
+
+// ---------- Cópia no aparelho: o app abre na hora e atualiza por trás (apagada ao sair) ----------
+R.agendarCopia = function () { clearTimeout(R.tCopia); R.tCopia = setTimeout(R.gravarCopia, 800); };
+R.gravarCopia = function () {
+  if (!R.token || !R.usuario || !R.empresa || !R.cad) return;
+  var E = R.empresa.id, partes = [], total = 0;
+  Object.keys(R.cacheDados).filter(function (k) { return k.indexOf(':' + E) > 0; })
+    .sort(function (a, b) { return R.cacheDados[a].txt.length - R.cacheDados[b].txt.length; }).forEach(function (k) {
+      var c = R.cacheDados[k];
+      total += c.txt.length;
+      if (total < 2500000) partes.push(JSON.stringify(k) + ':{"acao":' + JSON.stringify(c.acao) + ',"payload":' + JSON.stringify(c.payload) + ',"r":' + c.txt + '}');
+    });
+  var base = JSON.stringify({ versao: window.R_VERSAO || '', em: Date.now(), usuario: R.usuario, empresas: R.empresas, empresa: R.empresa, cad: R.cad });
+  try { localStorage.setItem('rural_dados', base.slice(0, -1) + ',"cache":{' + partes.join(',') + '}}'); } catch (e) { R.guardar('rural_dados', ''); }
+};
+R.lerCopia = function () {
+  try {
+    var c = JSON.parse(R.ler('rural_dados') || 'null');
+    if (c && c.versao === (window.R_VERSAO || '') && Date.now() - c.em < 7 * 864e5 && c.empresa && c.empresa.id === R.ler('rural_empresa')) return c;
+  } catch (e) { /* cópia estragada: ignora */ }
+  R.guardar('rural_dados', '');
+  return null;
+};
 
 R.tratarErroSessao = function (e) {
   if (e.sessaoExpirada && R.token) { R.encerrar(); R.toast(e.message, true); e.tratado = true; }
@@ -550,40 +627,71 @@ R.tratarErroSessao = function (e) {
 };
 
 // Executa uma ação mostrando "Aguarde" e tratando sessão vencida e troca obrigatória de senha.
-R.exec = function (acao, payload) {
+// Nas gravações, "mais" são consultas extras que a próxima tela vai precisar.
+R.exec = function (acao, payload, mais) {
+  var grava = R.LEITURAS.indexOf(acao) < 0, E = grava && R.empresa && payload && payload.empresaId === R.empresa.id ? R.empresa.id : '';
+  var lista = E ? R.paraAtualizar(E, mais) : [];
   R.ocupado(true);
-  return R.chamar(acao, payload).then(function (r) {
+  return R.chamar(acao, E ? R.comJunto(payload, lista) : payload).then(function (r) {
     R.ocupado(false);
-    if (R.LEITURAS.indexOf(acao) < 0) R.cacheDados = {};
+    if (E) { R.esquecerDados(); R.receberJunto(r, lista); }
     return r;
   }, function (e) {
     R.ocupado(false);
+    if (E) Object.keys(R.cacheDados).forEach(function (k) { R.cacheDados[k].em = 0; }); // na dúvida, confere de novo
     return R.tratarErroSessao(e);
   });
 };
 
-// Mostra na hora o que já foi carregado antes e busca a versão nova por trás.
+// Busca no servidor, aproveitando uma busca igual que já esteja em andamento.
+R.buscar = function (chave, acao, payload) {
+  var s = R.sinc, n = R.nGrava, b;
+  if (s && s.chaves[chave]) {
+    return s.p.then(function () { var c = R.cacheDados[chave]; return c && c.em >= s.ini ? c.r : R.buscar(chave, acao, payload); });
+  }
+  if (R.buscas[chave]) return R.buscas[chave];
+  var fim = function () { if (R.buscas[chave] === b) delete R.buscas[chave]; };
+  b = R.buscas[chave] = R.chamar(acao, payload).then(function (r) {
+    fim();
+    if (n === R.nGrava) R.guardarDados(chave, acao, payload, r);
+    else if (R.cacheDados[chave]) return R.cacheDados[chave].r;
+    return r;
+  }, function (e) { fim(); throw e; });
+  return b;
+};
+
+// Mostra na hora o que já foi carregado antes e, se o dado não for recente, busca a versão nova por trás.
 // Só redesenha se algo mudou e se a pessoa ainda está na mesma tela.
 R.lerComCache = function (chave, acao, payload, desenhar) {
-  var tela = R.tela, guardado = R.cacheDados[chave];
-  var guardar = function (r) { var txt = JSON.stringify(r), mudou = !guardado || guardado.txt !== txt; R.cacheDados[chave] = { r: r, txt: txt }; return mudou; };
-  if (!guardado) return R.exec(acao, payload).then(function (r) { guardar(r); if (R.tela === tela) desenhar(r); return r; });
-  desenhar(guardado.r);
-  R.atualizando(true);
-  return R.chamar(acao, payload).then(function (r) {
-    R.atualizando(false);
-    if (guardar(r) && R.tela === tela) desenhar(r);
+  var tela = R.tela, c = R.cacheDados[chave], antes = c && c.txt;
+  if (c) {
+    desenhar(c.r);
+    if (Date.now() - c.em < R.FRESCO_MS) return Promise.resolve(c.r);
+    R.atualizando(true);
+  } else R.ocupado(true);
+  return R.buscar(chave, acao, payload).then(function (r) {
+    if (c) R.atualizando(false); else R.ocupado(false);
+    if (R.tela === tela && (!c || JSON.stringify(r) !== antes)) desenhar(r);
     return r;
   }, function (e) {
-    R.atualizando(false);
-    if (e.sessaoExpirada || e.trocarSenha) return R.tratarErroSessao(e);
+    if (c) R.atualizando(false); else R.ocupado(false);
+    if (!c || e.sessaoExpirada || e.trocarSenha) return R.tratarErroSessao(e);
     R.toast('Sem conexão: mostrando os dados carregados antes.', true);
     e.tratado = true;
     throw e;
   });
 };
 
-R.atualizando = function (sim) { var el = R.el('atualizando'); if (el) el.hidden = !sim; };
+// Dado recente: usa o que está guardado; se não houver, busca mostrando "Aguarde".
+R.lerRecente = function (chave, acao, payload, prazoMs) {
+  var c = R.cacheDados[chave];
+  if (c && Date.now() - c.em < (prazoMs || R.FRESCO_MS)) return Promise.resolve(c.r);
+  R.ocupado(true);
+  return R.buscar(chave, acao, payload).then(function (r) { R.ocupado(false); return r; }, function (e) { R.ocupado(false); return R.tratarErroSessao(e); });
+};
+
+R.nAtual = 0;
+R.atualizando = function (sim) { R.nAtual = Math.max(0, R.nAtual + (sim ? 1 : -1)); var el = R.el('atualizando'); if (el) el.hidden = !R.nAtual; };
 
 R.erroForm = function (form, msg) {
   var caixa = form.querySelector('.msg');
@@ -655,11 +763,13 @@ R.telas.login = function (d) {
 
 R.forms.login = function (d) {
   if (!d.email || !d.senha) return Promise.reject(new Error('Preencha o e-mail e a senha.'));
-  return R.exec('login', { email: d.email, senha: d.senha }).then(function (r) {
+  var lista = R.consultasEntrada();
+  R.ocupado(true);
+  return R.chamar('login', R.comJunto({ email: d.email, senha: d.senha }, lista)).then(function (r) { R.ocupado(false); return r; }, function (e) { R.ocupado(false); throw e; }).then(function (r) {
     R.token = r.token;
     R.guardar('rural_sessao', r.token);
     R.senhaRecente = r.usuario.trocarSenha ? d.senha : '';
-    R.entrar(r);
+    return R.entrar(r, lista);
   });
 };
 
@@ -716,10 +826,12 @@ R.forms.trocarObrigatoria = function (d) {
 };
 
 // Depois do login (ou ao reabrir o app com a sessão ainda válida).
-R.entrar = function (r) {
+R.entrar = function (r, lista) {
   R.usuario = r.usuario;
   R.empresas = r.empresas || [];
   if (R.usuario.trocarSenha) { R.ir('trocarSenha'); return; }
+  var emp = r._junto && r._junto.empresa; // a empresa já veio na mesma resposta
+  if (emp) { R.receberJunto(r, lista, emp.empresa.id); R.usarEmpresa(emp); R.ir('inicio'); return; }
   var salva = R.ler('rural_empresa');
   var empresa = R.empresas.filter(function (e) { return e.id === salva; })[0];
   if (!empresa && R.empresas.length === 1) empresa = R.empresas[0];
@@ -729,16 +841,31 @@ R.entrar = function (r) {
   else R.ir(R.usuario.perfil === 'contador' ? 'empresas' : 'semEmpresa');
 };
 
+// Tudo o que as telas precisam ao entrar: a última empresa aberta ou, num aparelho novo, a única do usuário.
+R.consultasEntrada = function () {
+  var E = R.ler('rural_empresa') || '*';
+  return [['empresa', 'abrirEmpresa', { empresaId: E }]].concat(R.consultasPadrao(E));
+};
+R.usarEmpresa = function (r) {
+  R.empresa = r.empresa;
+  R.cad = r.dados;
+  R.guardar('rural_empresa', r.empresa.id);
+  R.agendarCopia();
+};
+
 R.abrirEmpresa = function (id) {
-  var mes = R.hoje().slice(0, 7);
-  return R.exec('abrirEmpresa', { empresaId: id, mes: mes }).then(function (r) {
-    R.cacheDados = {};
-    R.empresa = r.empresa;
-    R.cad = r.dados;
-    if (r.lancamentos) R.guardarMes(mes, r.lancamentos); // a tela de início já abre com os lançamentos do mês
-    R.guardar('rural_empresa', id);
+  var lista = R.consultasPadrao(id);
+  R.ocupado(true);
+  return R.chamar('abrirEmpresa', R.comJunto({ empresaId: id }, lista)).then(function (r) {
+    R.ocupado(false);
+    R.esquecerDados();
+    R.receberJunto(r, lista);
+    R.usarEmpresa(r);
     R.ir('inicio');
   }, function (e) {
+    R.ocupado(false);
+    return R.tratarErroSessao(e);
+  }).catch(function (e) {
     if (e.tratado) return;
     R.guardar('rural_empresa', '');
     R.empresa = null;
@@ -765,16 +892,15 @@ R.telas.semEmpresa = function () {
 };
 
 R.acoes.sair = function () {
-  R.ocupado(true);
-  return R.chamar('sair').catch(function () { }).then(function () {
-    R.ocupado(false);
-    R.encerrar();
-  });
+  R.chamar('sair').catch(function () { }); // o servidor encerra a sessão por trás
+  R.encerrar();
 };
 
 // Limpa tudo do aparelho e volta para o login.
 R.encerrar = function () {
-  R.cacheDados = {};
+  clearTimeout(R.tCopia);
+  R.esquecerDados();
+  R.guardar('rural_dados', '');
   R.token = ''; R.usuario = null; R.empresas = []; R.empresa = null; R.senhaRecente = '';
   R.guardar('rural_sessao', '');
   R.guardar('rural_empresa', '');
@@ -1213,7 +1339,7 @@ R.acoes.criarDemonstracao = function () {
   return R.chamar('criarDemonstracao', {}, 360000).then(function (r) {
     R.ocupado(false);
     R.el('busy').querySelector('div:last-child').textContent = 'Aguarde...';
-    R.cacheDados = {};
+    R.esquecerDados();
     R.empresas = r.empresas;
     R.toast('Empresa de demonstração criada.');
     return R.abrirEmpresa(r.empresa.id);
@@ -1578,7 +1704,7 @@ R.forms.lanc = function (d, form) {
     parcelas: L.condicao === 'prazo' ? L.parcelas.map(function (p) { return { vencimento: p.venc, valor: R.paraCentavos(p.valor) }; }) : [],
     observacao: L.observacao
   };
-  return R.exec('salvarLancamento', { empresaId: R.empresa.id, lancamento: payload }).then(function (r) {
+  return R.exec('salvarLancamento', { empresaId: R.empresa.id, lancamento: payload }, [R.consMes(R.empresa.id, L.data.slice(0, 7))]).then(function (r) {
     R.guardar(R.chaveRascunho(), '');
     R.cad.fornecedores = r.fornecedores;
     R.cad.sugestoes = r.sugestoes;
@@ -1595,11 +1721,10 @@ R.mesLanc = '';
 R.STATUS_LANC = { lancado: ['Lançado', ''], aguardando_nota: ['Aguardando nota', 'alerta-selo'] };
 
 R.chaveMes = function (mes) { return 'lanc:' + R.empresa.id + ':' + mes; };
-R.guardarMes = function (mes, lancs) { var r = { lancamentos: lancs }; R.cacheDados[R.chaveMes(mes)] = { r: r, txt: JSON.stringify(r) }; };
 
-// Busca sempre do servidor (usado quando a tela precisa do dado mais novo, ex.: logo depois de salvar).
+// Precisa do dado mais novo (ex.: logo depois de salvar, quando ele já voltou na resposta).
 R.carregarMes = function (mes) {
-  return R.exec('listarLancamentos', { empresaId: R.empresa.id, mes: mes }).then(function (r) { R.lancs = r.lancamentos; R.guardarMes(mes, r.lancamentos); return r.lancamentos; });
+  return R.lerRecente(R.chaveMes(mes), 'listarLancamentos', { empresaId: R.empresa.id, mes: mes }).then(function (r) { R.lancs = r.lancamentos; return r.lancamentos; });
 };
 
 // Mostra o que já foi carregado e atualiza por trás.
@@ -1709,7 +1834,7 @@ R.telas.detalheLanc = function (l) {
 R.acoes.editarLanc = function (el) { R.ir('lancar', { editar: R.porId(R.lancs, el.dataset.id) }); };
 R.acoes.excluirLanc = function (el) {
   if (!confirm('Excluir este lançamento? Os valores saem dos relatórios.')) return;
-  return R.exec('excluirLancamento', { empresaId: R.empresa.id, id: el.dataset.id }).then(function () {
+  return R.exec('excluirLancamento', { empresaId: R.empresa.id, id: el.dataset.id }, [R.consMes(R.empresa.id, R.mesLanc)]).then(function () {
     R.toast('Lançamento excluído.');
     R.ir('lancamentos');
   });
@@ -1811,8 +1936,20 @@ R.acoes.abrirEspelho = function (el) { return R.abrirEspelho(el.dataset.id); };
 R.acoes.gerarEspelho = function (el) { return R.gerarEspelho(el.dataset.lanc); };
 
 R.abrirEspelho = function (id) {
-  return R.exec('abrirEspelho', { empresaId: R.empresa.id, espelhoId: id }).then(function (r) { R.ir('espelho', r); });
+  // Se o espelho já está carregado, abre na hora. O histórico (só existe da 2ª versão em diante) vem em seguida.
+  var c = R.cacheDados['notas:' + R.empresa.id], e = null;
+  if (c) c.r.pendentes.concat(c.r.emitidas).forEach(function (x) { if (x.espelho && x.espelho.id === id) e = x.espelho; });
+  if (!e) return R.exec('abrirEspelho', { empresaId: R.empresa.id, espelhoId: id }).then(function (r) { R.ir('espelho', r); });
+  R.ir('espelho', { espelho: e, anteriores: [] });
+  if (e.versao < 2 && Date.now() - c.em < R.FRESCO_MS) return;
+  return R.chamar('abrirEspelho', { empresaId: R.empresa.id, espelhoId: id }).then(function (r) {
+    if (R.tela === 'espelho' && R.espAtual.espelho.id === id) R.telas.espelho(r);
+  }, function (erro) {
+    if (/não encontrado/.test(erro.message) && R.tela === 'espelho' && R.espAtual.espelho.id === id) { c.em = 0; R.toast('Este espelho mudou. Veja a lista atualizada.', true); R.ir('notas'); }
+  });
 };
+// Depois de aprovar, recusar, registrar a nota...: a resposta já traz o espelho atualizado.
+R.reabrirEspelho = function (r) { R.ir('espelho', { espelho: r.espelho, anteriores: R.espAtual.anteriores }); };
 
 // alvo = id da venda, ou { lancamentoIds, espelhoId, pessoaId } quando as entregas foram escolhidas
 R.gerarEspelho = function (alvo) {
@@ -1820,7 +1957,7 @@ R.gerarEspelho = function (alvo) {
   p.empresaId = R.empresa.id;
   return R.exec('gerarEspelho', p).then(function (r) {
     R.toast('Espelho gerado.');
-    R.ir('espelho', { espelho: r.espelho, anteriores: [] });
+    return R.abrirEspelho(r.espelho.id);
   }, function (e) {
     if (e.tratado) throw e;
     // Leva direto ao cadastro que falta completar
@@ -1840,7 +1977,7 @@ R.gerarEspelho = function (alvo) {
 // Abre a partir de uma venda (data-lanc), de um espelho (data-id) ou da lista (o cliente é escolhido na tela).
 R.acoes.escolherEntregas = function (el) {
   var lancId = el.dataset.lanc, espId = el.dataset.id;
-  return R.exec('listarNotas', { empresaId: R.empresa.id }).then(function (r) {
+  return R.lerRecente('notas:' + R.empresa.id, 'listarNotas', { empresaId: R.empresa.id }, 300000).then(function (r) {
     var c = { pend: r.pendentes, marcadas: {}, espelho: null, pessoaId: '' };
     r.pendentes.forEach(function (x) {
       var sim = espId ? x.espelho && x.espelho.id === espId : x.id === lancId;
@@ -2034,17 +2171,17 @@ R.acoes.desfazerDecisao = function () {
   var aprovado = R.espAtual.espelho.situacao === 'aprovado';
   if (!confirm(aprovado ? 'Desfazer a aprovação? O espelho volta para "Aguardando aprovação" e a nota só poderá ser registrada depois de uma nova aprovação.'
     : 'Desfazer a recusa? O espelho volta para "Aguardando aprovação".')) return;
-  return R.exec('desfazerDecisao', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id }).then(function () {
+  return R.exec('desfazerDecisao', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id }).then(function (r) {
     R.toast(aprovado ? 'Aprovação desfeita.' : 'Recusa desfeita.');
-    return R.abrirEspelho(R.espAtual.espelho.id);
+    return R.reabrirEspelho(r);
   });
 };
 
 R.acoes.cancelarNota = function () {
   if (!confirm('Cancelar o registro desta nota fiscal? A venda sai do faturamento e volta a aguardar a nota. Use só para corrigir um registro errado.')) return;
-  return R.exec('cancelarNota', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id }).then(function () {
+  return R.exec('cancelarNota', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id }).then(function (r) {
     R.toast('Registro da nota cancelado.');
-    return R.abrirEspelho(R.espAtual.espelho.id);
+    return R.reabrirEspelho(r);
   });
 };
 
@@ -2071,7 +2208,7 @@ R.telas.formAprovacao = function () {
 };
 R.forms.aprovacao = function (d) {
   return R.exec('decidirEspelho', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id, aprovado: true, aprovadoPor: d.aprovadoPor, aprovadoEm: d.aprovadoEm, aprovadoMeio: d.aprovadoMeio })
-    .then(function () { R.toast('Aprovação registrada.'); return R.abrirEspelho(R.espAtual.espelho.id); });
+    .then(function (r) { R.toast('Aprovação registrada.'); return R.reabrirEspelho(r); });
 };
 
 R.telas.formRecusa = function () {
@@ -2080,7 +2217,7 @@ R.telas.formRecusa = function () {
 };
 R.forms.recusa = function (d) {
   return R.exec('decidirEspelho', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id, aprovado: false, recusaMotivo: d.recusaMotivo })
-    .then(function () { R.toast('Recusa registrada.'); return R.abrirEspelho(R.espAtual.espelho.id); });
+    .then(function (r) { R.toast('Recusa registrada.'); return R.reabrirEspelho(r); });
 };
 
 R.telas.formNota = function () {
@@ -2093,7 +2230,7 @@ R.telas.formNota = function () {
 };
 R.forms.nota = function (d) {
   return R.exec('registrarNota', { empresaId: R.empresa.id, espelhoId: R.espAtual.espelho.id, numero: d.numero, serie: d.serie, data: d.data, chave: d.chave })
-    .then(function () { R.toast('Nota fiscal registrada. A venda entrou no faturamento.'); return R.abrirEspelho(R.espAtual.espelho.id); });
+    .then(function (r) { R.toast('Nota fiscal registrada. A venda entrou no faturamento.'); return R.reabrirEspelho(r); });
 };
 
 /* Fase 3: contas a pagar e a receber, movimentos de caixa e fluxo de caixa. */
@@ -2249,7 +2386,7 @@ R.acoes.mesMov = function (el) {
 R.acoes.novoMov = function (el) { R.ir('formMovimento', { tipo: el.dataset.tipo }); };
 R.acoes.excluirMov = function (el) {
   if (!confirm('Excluir este movimento?')) return;
-  return R.exec('excluirMovimento', { empresaId: R.empresa.id, id: el.dataset.id }).then(function () { R.toast('Movimento excluído.'); R.ir('financeiro'); });
+  return R.exec('excluirMovimento', { empresaId: R.empresa.id, id: el.dataset.id }, [R.consMov(R.empresa.id, R.mesMov)]).then(function () { R.toast('Movimento excluído.'); R.ir('financeiro'); });
 };
 
 R.telas.formMovimento = function (d) {
@@ -2275,7 +2412,7 @@ R.forms.movimento = function (d) {
   var valor = R.paraCentavos(d.valor);
   if (!(valor > 0)) return Promise.reject(new Error('Informe o valor.'));
   d.valor = valor; d.empresaId = R.empresa.id;
-  return R.exec('salvarMovimento', d).then(function (r) {
+  return R.exec('salvarMovimento', d, [R.consMov(R.empresa.id, String(d.data).slice(0, 7))]).then(function (r) {
     R.toast('Movimento salvo.');
     R.mesMov = r.movimento.data.slice(0, 7);
     R.abaFin = 'caixa';
@@ -3123,9 +3260,8 @@ R.forms.contagem = function (d, form) {
   if (!itens.length) return Promise.reject(new Error('Informe a quantidade contada de pelo menos um item.'));
   return R.exec('salvarContagem', { empresaId: R.empresa.id, id: d.id, data: d.data, observacao: d.observacao, itens: itens }).then(function (r) {
     R.toast('Contagem salva.');
-    return R.exec('listarEstoque', { empresaId: R.empresa.id }).then(function (e) {
+    return R.lerRecente('estoque:' + R.empresa.id, 'listarEstoque', { empresaId: R.empresa.id }).then(function (e) {
       R.estoqueDados = e;
-      R.cacheDados['estoque:' + R.empresa.id] = { r: e, txt: JSON.stringify(e) };
       R.ir('detalheContagem', { id: r.contagem.id });
     });
   });
@@ -3239,7 +3375,7 @@ R.conferirVersao = function () {
   return fetch('versao.json?t=' + Date.now(), { cache: 'no-store', credentials: 'omit' })
     .then(function (r) { return r.ok ? r.json() : {}; })
     .then(function (v) {
-      if (v.versao && v.versao !== window.R_VERSAO && location.search.indexOf('v=' + v.versao) < 0) {
+      if (v.versao && v.versao !== window.R_VERSAO && R.tela !== 'lancar' && location.search.indexOf('v=' + v.versao) < 0) {
         location.replace(location.pathname + '?v=' + v.versao);
         return true;
       }
@@ -3253,19 +3389,45 @@ document.addEventListener('visibilitychange', function () {
   if (document.visibilityState === 'visible' && R.tela !== 'lancar') R.conferirVersao();
 });
 
+// O servidor do Google "adormece" depois de alguns minutos sem uso e demora para acordar.
+// Enquanto o app está aberto na tela, um aviso pequeno de tempos em tempos evita essa espera.
+R.manterAcordado = function () {
+  if (document.visibilityState !== 'hidden' && Date.now() - (R.ultimaChamada || 0) > 100000) R.chamar('ping').catch(function () { });
+};
+
 R.iniciar = function () {
-  R.conferirVersao().then(function (recarregando) { if (!recarregando) R.iniciarSessao(); });
+  R.conferirVersao();
+  setInterval(R.manterAcordado, 20000);
+  R.iniciarSessao();
 };
 
 R.iniciarSessao = function () {
   R.token = R.ler('rural_sessao');
-  if (!R.token) { R.ir('login'); return; }
-  R.chamar('eu').then(R.entrar).catch(function (e) {
-    if (e.sessaoExpirada) { R.encerrar(); return; }
+  if (!R.token) { R.ir('login'); R.manterAcordado(); return; } // já vai acordando o servidor enquanto a pessoa digita a senha
+  var lista = R.consultasEntrada(), copia = R.lerCopia(), n = R.nGrava, chaves = {}, s;
+  lista.forEach(function (q) { chaves[q[0]] = true; });
+  s = R.sinc = { chaves: chaves, ini: Date.now() };
+  s.p = R.chamar('eu', R.comJunto({}, lista)).then(function (r) {
+    if (R.sinc === s) R.sinc = null;
+    if (!copia) return R.entrar(r, lista);
+    // Abriu com a cópia do aparelho: agora confere com o servidor, sem tirar a pessoa de onde está.
+    var emp = r._junto && r._junto.empresa;
+    if (r.usuario.trocarSenha || !emp) { R.esquecerDados(); R.guardar('rural_dados', ''); return R.entrar(r, lista); } // perdeu o acesso: apaga a cópia
+    R.usuario = r.usuario;
+    R.empresas = r.empresas || [];
+    if (n === R.nGrava) { R.receberJunto(r, lista); if (R.empresa.id === emp.empresa.id) R.usarEmpresa(emp); }
+  }).catch(function (e) {
+    if (R.sinc === s) R.sinc = null;
+    if (e.sessaoExpirada) { if (R.token) { R.encerrar(); R.toast(e.message, true); } return; }
+    if (copia) { R.toast('Sem conexão: mostrando os dados carregados antes.', true); return; }
     R.token = '';
     R.ir('login');
     R.toast(e.message, true);
   });
+  if (!copia) return;
+  R.usuario = copia.usuario; R.empresas = copia.empresas; R.empresa = copia.empresa; R.cad = copia.cad;
+  Object.keys(copia.cache).forEach(function (k) { var c = copia.cache[k]; R.cacheDados[k] = { r: c.r, txt: JSON.stringify(c.r), acao: c.acao, payload: c.payload, em: 0 }; });
+  R.ir('inicio');
 };
 
 </script>
