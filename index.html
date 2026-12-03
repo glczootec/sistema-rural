@@ -14,7 +14,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "175ba7a1e109";</script>
+<script>window.R_VERSAO = "6cec84e750a1";</script>
 
 <style>
 :root {
@@ -952,7 +952,7 @@ R.telas.cadastros = function () {
   html += lista.map(function (r) {
     var sub = '';
     if (aba === 'itens') sub = R.rotulo(R.TIPOS_ITEM, r.tipo) + ' · ' + R.rotulo(R.UNIDADES, r.unidade) + (r.ncm ? ' · NCM ' + R.fmtNcm(r.ncm) : '');
-    if (aba === 'clientes') sub = (r.documento ? R.fmtDoc(r.documento) : 'Sem CPF/CNPJ') + (r.municipio ? ' · ' + r.municipio + '/' + r.uf : '');
+    if (aba === 'clientes') sub = (r.nomeFantasia ? r.nomeFantasia + ' · ' : '') + (r.documento ? R.fmtDoc(r.documento) : 'Sem CPF/CNPJ') + (r.municipio ? ' · ' + r.municipio + '/' + r.uf : '');
     if (aba === 'fornecedores') sub = r.documento ? R.fmtDoc(r.documento) : 'Sem CPF/CNPJ';
     if (aba === 'contas') sub = (r.tipo === 'banco' ? 'Conta bancária' : 'Caixa') + ' · conta contábil ' + r.contaContabilId;
     var ativo = aba === 'contas' ? r.ativa : r.ativo;
@@ -962,6 +962,9 @@ R.telas.cadastros = function () {
   }).join('');
   R.pintar(html);
 };
+
+// Razão social com o nome fantasia entre parênteses, para reconhecer o cliente nas listas.
+R.nomeCliente = function (c) { return c.nome + (c.nomeFantasia ? ' (' + c.nomeFantasia + ')' : ''); };
 
 R.clienteCompleto = function (c) {
   return !!(c.documento && c.logradouro && c.numero && c.bairro && c.municipio && c.uf && c.cep);
@@ -1027,7 +1030,8 @@ R.forms.item = function (d) {
 R.telas.formCliente = function (r) {
   R.pintar('<h1>' + (r.id ? 'Editar cliente' : 'Novo cliente') + '</h1><form class="card" data-form="cliente" novalidate><div class="msg" hidden></div>' +
     '<input type="hidden" name="id" value="' + R.esc(r.id) + '">' +
-    R.campo('nome', 'Nome ou razão social', r.nome, 'required maxlength="120"') +
+    R.campo('nome', 'Razão social (ou nome completo, se for pessoa física)', r.nome, 'required maxlength="120"') +
+    R.campo('nomeFantasia', 'Nome fantasia (opcional)', r.nomeFantasia, 'maxlength="120"') +
     '<div class="grade2">' + R.campo('documento', 'CPF ou CNPJ', R.fmtDoc(r.documento), 'inputmode="numeric"') +
     R.campo('inscricaoEstadual', 'Inscrição estadual', r.inscricaoEstadual, 'maxlength="30"') + '</div>' +
     '<p class="muted" style="margin-top:0">Para emitir o espelho de nota, preencha também o endereço completo.</p>' +
@@ -1269,7 +1273,7 @@ R.renderLanc = function () {
   } else {
     html += '<label class="campo"><span>Cliente</span><select data-l="pessoaId"><option value="">Consumidor não identificado (feira, balcão)</option>' +
       (R.cad.clientes || []).filter(function (c) { return c.ativo; }).map(function (c) {
-        return '<option value="' + R.esc(c.id) + '"' + (c.id === L.pessoaId ? ' selected' : '') + '>' + R.esc(c.nome) + '</option>';
+        return '<option value="' + R.esc(c.id) + '"' + (c.id === L.pessoaId ? ' selected' : '') + '>' + R.esc(R.nomeCliente(c)) + '</option>';
       }).join('') + '</select></label><div class="botoes" style="margin-top:-6px"><button type="button" class="btn link" data-act="novoClienteLanc">+ Cadastrar cliente</button></div>' +
       '<div id="avisoCliente"></div>';
   }
@@ -1798,7 +1802,7 @@ R.gerarEspelho = function (lancId) {
 
 // ---------- Documento do espelho ----------
 R.blocoPessoa = function (titulo, p) {
-  return '<div class="doc-bloco"><h4>' + titulo + '</h4><b>' + R.esc(p.nome) + '</b><br>' +
+  return '<div class="doc-bloco"><h4>' + titulo + '</h4><b>' + R.esc(p.nome) + '</b><br>' + (p.nomeFantasia ? 'Nome fantasia: ' + R.esc(p.nomeFantasia) + '<br>' : '') +
     'CPF/CNPJ: ' + R.esc(R.fmtDoc(p.documento)) + (p.inscricaoEstadual ? ' · IE: ' + R.esc(p.inscricaoEstadual) : '') + '<br>' +
     R.esc(p.logradouro + ', ' + p.numero + ' – ' + p.bairro) + '<br>' + R.esc(p.municipio + '/' + p.uf + ' · CEP ' + R.fmtCep(p.cep)) +
     (p.telefone ? '<br>Tel.: ' + R.esc(p.telefone) : '') + '</div>';
@@ -2781,7 +2785,7 @@ R.CV_DOCUMENTOS = [['nota', 'Nota fiscal emitida'], ['espelho', 'Só espelho emi
 // Nome atual do cadastro; se não houver, o nome que estava no lançamento.
 R.cvNome = function (l) {
   var c = l.pessoaId && R.porId(l.tipo === 'venda' ? R.cad.clientes : R.cad.fornecedores, l.pessoaId);
-  return (c && c.nome) || l.pessoaNome || (l.tipo === 'venda' ? 'Consumidor não identificado' : 'Sem fornecedor');
+  return (c && R.nomeCliente(c)) || l.pessoaNome || (l.tipo === 'venda' ? 'Consumidor não identificado' : 'Sem fornecedor');
 };
 
 // Pessoas que aparecem nos lançamentos, separadas em clientes e fornecedores.
