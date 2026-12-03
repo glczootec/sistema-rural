@@ -14,7 +14,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "49f69b641504";</script>
+<script>window.R_VERSAO = "ed7b258ce064";</script>
 
 <style>
 :root {
@@ -257,6 +257,41 @@ table.estoque td:first-child { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   table.estoque { font-size: .76rem; }
   table.estoque th, table.estoque td { padding: 5px 2px; }
+}
+
+/* ---------- Relatório de compras e vendas ---------- */
+table.cv { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
+table.cv th { text-align: left; color: var(--muted); font-weight: 600; font-size: .8rem; padding: 4px; border-bottom: 1px solid var(--borda); }
+table.cv td { padding: 7px 4px; border-bottom: 1px solid var(--borda); vertical-align: top; overflow-wrap: anywhere; }
+table.cv small { display: block; color: var(--muted); font-size: .78rem; }
+table.cv .cv-data, table.cv .cv-valor { white-space: nowrap; }
+table.cv .cv-valor, table.cv th:last-child { text-align: right; }
+table.cv .cv-valor { font-weight: 700; }
+@media screen and (max-width: 560px) {
+  table.cv, table.cv tbody { display: block; }
+  table.cv thead { display: none; }
+  table.cv tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--borda); }
+  table.cv tr:last-child { border-bottom: 0; }
+  table.cv td { border: 0; padding: 0; }
+  table.cv .cv-pessoa { grid-area: 1 / 1; }
+  table.cv .cv-valor { grid-area: 1 / 2; }
+  table.cv .cv-data { grid-area: 2 / 2; text-align: right; }
+  table.cv .cv-cond { grid-area: 2 / 1; }
+  table.cv .cv-doc { grid-column: 1 / -1; color: var(--pri); font-size: .84rem; font-weight: 600; }
+  table.cv .cv-doc.vazio { display: none; }
+}
+@media print {
+  .card.longo { break-inside: auto; }
+  .card.longo tr, .kpi { break-inside: avoid; }
+  table.cv { font-size: 9pt; }
+  table.cv td { padding: 3px 4px; }
+  .cards { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .kpi { padding: 6px 8px; box-shadow: none; }
+  .kpi b { font-size: 11pt; }
+  .kpi span, .kpi small { font-size: 8pt; }
+  .card { box-shadow: none; }
+  .so-impressao { border-bottom: 1px solid #999; margin-bottom: 10px; }
+  .so-impressao h2, .so-impressao p { margin: 0 0 4px; }
 }
 
 /* ---------- Tema "Caderno do Campo" (estilo B: azul-petróleo e verde) ---------- */
@@ -2159,13 +2194,17 @@ R.calcularFluxo = function () {
 R.renderFluxo = function () {
   var c = R.calcularFluxo(), cfg = R.fluxoCfg, r = R.fluxoDados;
   var saldoFinal = c.saldoInicial + c.entradas + c.saidas, projetado = saldoFinal + c.prevEntradas + c.prevSaidas;
-  var html = '<h1>Financeiro</h1>' + R.segFin('fluxo') +
+  var contaSel = R.porId(R.cad.contas, cfg.conta);
+  var html = '<div class="so-impressao"><h2>' + R.esc(R.empresa.nome) + '</h2><p>' + R.esc(R.fmtDoc(R.empresa.documento)) + ' · Fluxo de caixa · ' + R.esc(R.nomeMes(cfg.mes)) + '</p><p>' +
+    (contaSel ? 'Conta: ' + R.esc(contaSel.nome) : 'Todas as contas · ' + (cfg.previsto ? 'realizado e previsto' : 'só o realizado')) + '</p></div>' +
+    '<div class="nao-imprimir"><h1>Financeiro</h1>' + R.segFin('fluxo') +
     '<div class="mes-nav"><button class="btn" data-act="mesFluxo" data-d="-1" aria-label="Mês anterior">‹</button><b>' + R.nomeMes(cfg.mes) + '</b>' +
     '<button class="btn" data-act="mesFluxo" data-d="1" aria-label="Próximo mês">›</button></div>' +
     '<div class="grade2"><label class="campo"><span>Conta</span><select id="fluxoConta"><option value="todas">Todas as contas</option>' +
     R.contasAtivas().map(function (x) { return '<option value="' + R.esc(x.id) + '"' + (x.id === cfg.conta ? ' selected' : '') + '>' + R.esc(x.nome) + '</option>'; }).join('') + '</select></label>' +
     '<label class="campo"><span>Mostrar por</span><select id="fluxoEscala"><option value="semana"' + (cfg.escala === 'semana' ? ' selected' : '') + '>Semana</option><option value="dia"' + (cfg.escala === 'dia' ? ' selected' : '') + '>Dia</option></select></label></div>' +
-    (cfg.conta === 'todas' ? '<label class="check"><input type="checkbox" id="fluxoPrev"' + (cfg.previsto ? ' checked' : '') + '><span>Incluir o previsto (parcelas a pagar e a receber)</span></label>' : '<p class="muted">O previsto aparece só na visão de todas as contas.</p>');
+    (cfg.conta === 'todas' ? '<label class="check"><input type="checkbox" id="fluxoPrev"' + (cfg.previsto ? ' checked' : '') + '><span>Incluir o previsto (parcelas a pagar e a receber)</span></label>' : '<p class="muted">O previsto aparece só na visão de todas as contas.</p>') +
+    '<div class="botoes"><button class="btn" data-act="imprimirRel">Imprimir ou salvar PDF</button></div></div>';
   if (c.alerta) html += '<div class="alerta erro"><b>Atenção:</b> o saldo previsto fica negativo em ' + R.fmtData(c.alerta.data) + ' (' + R.fmtR(c.alerta.saldo) + '), considerando o que está a pagar e a receber nos próximos 90 dias.</div>';
   html += '<div class="cards"><div class="kpi"><span>Saldo no início do mês</span><b>' + R.fmtR(c.saldoInicial) + '</b></div>' +
     '<div class="kpi"><span>Entradas realizadas</span><b>' + R.fmtR(c.entradas) + '</b></div>' +
@@ -2186,11 +2225,11 @@ R.renderFluxo = function () {
     }).join('') + '</tbody></table></div></div>';
   html += '<div class="card"><h2>Por tipo (realizado)</h2><table class="tabela"><thead><tr><th></th><th>Entradas</th><th>Saídas</th></tr></thead><tbody>' +
     c.grupos.map(function (g) { return '<tr><td>' + g.nome + '</td><td>' + R.fmtR(g.entradas) + '</td><td>' + R.fmtR(Math.abs(g.saidas)) + '</td></tr>'; }).join('') + '</tbody></table></div>';
-  html += '<div class="card"><h2>Movimentação do mês</h2>' + (c.movimentos.length ? '<table class="tabela mov-fluxo"><tbody>' + c.movimentos.map(function (x) {
+  html += '<div class="card longo"><h2>Movimentação do mês</h2>' + (c.movimentos.length ? '<table class="tabela mov-fluxo"><tbody>' + c.movimentos.map(function (x) {
     return '<tr class="' + (x.prev ? 'linha-prev' : '') + '"><td>' + R.fmtData(x.data).slice(0, 5) + '</td><td>' + R.esc(x.historico) + (x.prev ? ' <small class="prev">previsto' + (x.aguardandoNota ? ', aguardando nota' : '') + '</small>' : '') + '</td>' +
       '<td class="' + (x.valor < 0 ? 'neg' : 'pos') + '">' + (x.valor < 0 ? '− ' : '+ ') + R.fmtR(Math.abs(x.valor)) + '</td></tr>';
   }).join('') + '</tbody></table>' : '<p class="muted">Nada neste mês.</p>') + '</div>' +
-    '<p class="muted">O fluxo de caixa usa a <b>data do pagamento</b>. A DRE usa a <b>data da compra ou venda</b>. Por isso os valores do mês podem ser diferentes. ' +
+    '<p class="muted nao-imprimir">O fluxo de caixa usa a <b>data do pagamento</b>. A DRE usa a <b>data da compra ou venda</b>. Por isso os valores do mês podem ser diferentes. ' +
     'O saldo começa em zero na data de início da empresa (' + R.fmtData(R.empresa.dataInicio) + '): registre um aporte com o dinheiro que já existia, se quiser.</p>';
   R.pintar(html);
 };
@@ -2411,6 +2450,24 @@ Rel.estoque = function (contagens, movimentos, itens, contagemId) {
   return { atual: atual, anterior: ant, linhas: linhas, valorTotal: linhas.reduce(function (s, l) { return s + (l.valor || 0); }, 0) };
 };
 
+// Compras e vendas com filtros. f = { tipo, pessoa, condicao, pagamento, documento }, vazio = todos.
+Rel.chavePessoa = function (l) { return l.tipo + ':' + (l.pessoaId || ''); };
+Rel.documento = function (l) { return l.tipo !== 'venda' ? '' : !l.espelho ? 'nada' : l.espelho.situacao === 'emitida' ? 'nota' : 'espelho'; };
+Rel.compraVenda = function (lancs, de, ate, f) {
+  var g = { venda: { n: 0, total: 0, aberto: 0 }, compra: { n: 0, total: 0, aberto: 0 }, semNota: 0 };
+  g.linhas = lancs.filter(function (l) {
+    return Rel.noPeriodo(l.data, de, ate) && (!f.tipo || l.tipo === f.tipo) && (!f.pessoa || Rel.chavePessoa(l) === f.pessoa) &&
+      (!f.condicao || l.condicao === f.condicao) && (!f.pagamento || (l.aberto > 0) === (f.pagamento === 'aberto')) &&
+      (!f.documento || Rel.documento(l) === f.documento);
+  }).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+  g.linhas.forEach(function (l) {
+    var t = g[l.tipo];
+    t.n++; t.total += l.total; t.aberto += l.aberto;
+    if (l.status === 'aguardando_nota') g.semNota += l.total;
+  });
+  return g;
+};
+
 if (typeof window !== 'undefined') window.Rel = Rel;
 
 /* Fase 4: DRE, faturamento e margem por produto (com rateio), balancete, critérios e fechamento. */
@@ -2430,13 +2487,15 @@ R.telas.relatorios = function () {
   if (c.aba === 'balancete' && R.usuario.perfil !== 'contador') c.aba = 'dre';
   return R.lerComCache('rel:' + R.empresa.id, 'dadosRelatorios', { empresaId: R.empresa.id }, function (r) {
     R.relDados = r;
+    // cliente ou fornecedor escolhido em outra empresa não vale aqui
+    if (R.cvCfg.pessoa && !(r.lancamentos || []).some(function (l) { return Rel.chavePessoa(l) === R.cvCfg.pessoa; })) R.cvCfg.pessoa = '';
     if (!c.custos) { c.custos = (r.rateio && r.rateio.custos) || 'receita'; c.despesas = (r.rateio && r.rateio.despesas) || 'receita'; }
     if (R.tela === 'relatorios') R.renderRel();
   });
 };
 
 R.ABAS_REL = function () {
-  var a = [['dre', 'DRE'], ['produtos', 'Por produto']];
+  var a = [['dre', 'DRE'], ['produtos', 'Por produto'], ['cv', 'Compras e vendas']];
   if (R.usuario.perfil === 'contador') a.push(['balancete', 'Balancete']);
   return a;
 };
@@ -2457,9 +2516,11 @@ R.renderRel = function () {
   }
   html += '</div>';
   if (r.fechadoAte) html += '<p class="muted nao-imprimir">Período fechado até ' + r.fechadoAte.slice(5) + '/' + r.fechadoAte.slice(0, 4) + '.</p>';
-  html += '<div class="so-impressao"><h2>' + R.esc(R.empresa.nome) + '</h2><p>' + R.esc(R.fmtDoc(R.empresa.documento)) + ' · ' + ({ dre: 'DRE', produtos: 'Faturamento e margem por produto', balancete: 'Balancete' }[c.aba]) + ' · ' + R.esc(per.nome) + '</p></div>';
+  html += '<div class="so-impressao"><h2>' + R.esc(R.empresa.nome) + '</h2><p>' + R.esc(R.fmtDoc(R.empresa.documento)) + ' · ' + ({ dre: 'DRE', produtos: 'Faturamento e margem por produto', balancete: 'Balancete', cv: 'Relatório de compras e vendas' }[c.aba]) + ' · ' + R.esc(per.nome) + '</p>' +
+    (c.aba === 'cv' && r.lancamentos ? '<p>Filtros: ' + R.esc(R.cvResumoFiltros()) + '</p>' : '') + '</div>';
   if (c.aba === 'dre') html += R.htmlDre(per);
   else if (c.aba === 'produtos') html += R.htmlProdutos(per);
+  else if (c.aba === 'cv') html += R.htmlCompraVenda(per);
   else html += R.htmlBalancete(per);
   html += '<div class="botoes nao-imprimir"><button class="btn" data-act="imprimirRel">Imprimir ou salvar PDF</button><button class="btn" data-act="exportarRel">Exportar para Excel</button></div>';
   R.pintar(html);
@@ -2594,7 +2655,7 @@ R.baixarCsv = function (nome, linhas) {
 };
 
 R.acoes.exportarRel = function () {
-  var c = R.relCfg, per = R.periodoRel(), L = [[R.empresa.nome], [per.nome], []], arq = 'sistema-rural-' + c.aba + '-' + per.de + '-a-' + per.ate + '.csv';
+  var c = R.relCfg, per = R.periodoRel(), L = [[R.empresa.nome], [per.nome], []], arq = 'caderno-do-campo-' + (c.aba === 'cv' ? 'compras-e-vendas' : c.aba) + '-' + per.de + '-a-' + per.ate + '.csv';
   if (c.aba === 'dre') {
     var d = Rel.dre(R.relDados.partidas, per.de, per.ate), t = d.t;
     var bloco = function (tit, g) { L.push([tit, R.csvNum(t[g])]); Object.keys(d.contas[g]).sort().forEach(function (k) { if (d.contas[g][k]) L.push(['   ' + R.nomeConta(k), R.csvNum(d.contas[g][k])]); }); };
@@ -2612,6 +2673,9 @@ R.acoes.exportarRel = function () {
         R.csvNum(l.custosDiretos), R.csvNum(l.despesasDiretas), R.csvNum(l.custosRateados), R.csvNum(l.despesasRateadas), R.csvNum(l.resultado), l.margem === null ? '' : (l.margem * 100).toFixed(1).replace('.', ',')]);
     });
     L.push(['Não distribuído', '', '', '', '', '', '', '', '', '', '', '', R.csvNum(p.naoDistribuido)], ['Total (resultado da DRE)', '', '', '', '', '', '', '', '', '', '', '', R.csvNum(p.total)]);
+  } else if (c.aba === 'cv') {
+    if (!R.relDados.lancamentos) return;
+    R.csvCompraVenda(per, L);
   } else {
     var b = Rel.balancete(R.relDados.partidas, R.cad.plano, per.de, per.ate);
     L.push(['Código', 'Conta', 'Saldo anterior', 'Débitos', 'Créditos', 'Saldo atual']);
@@ -2687,6 +2751,107 @@ R.forms.fechamento = function (d) {
 R.acoes.reabrirTudo = function () {
   if (!confirm('Reabrir todos os períodos? Os lançamentos voltam a poder ser alterados.')) return;
   return R.exec('fecharPeriodo', { empresaId: R.empresa.id, ate: '' }).then(function (r) { R.cad.fechadoAte = r.fechadoAte; R.toast('Períodos reabertos.'); R.ir('fechamento'); });
+};
+
+/* Relatório de compras e vendas com filtros (aba em Relatórios). Os cálculos ficam em Rel.compraVenda. */
+R.cvCfg = { tipo: '', pessoa: '', condicao: '', pagamento: '', documento: '' };
+R.CV_TIPOS = [['venda', 'Vendas'], ['compra', 'Compras e despesas']];
+R.CV_CONDICOES = [['vista', 'À vista'], ['prazo', 'A prazo']];
+R.CV_PAGAMENTOS = [['aberto', 'Em aberto'], ['pago', 'Pago']];
+R.CV_DOCUMENTOS = [['nota', 'Nota fiscal emitida'], ['espelho', 'Só espelho emitido'], ['nada', 'Nada emitido ainda']];
+
+// Nome atual do cadastro; se não houver, o nome que estava no lançamento.
+R.cvNome = function (l) {
+  var c = l.pessoaId && R.porId(l.tipo === 'venda' ? R.cad.clientes : R.cad.fornecedores, l.pessoaId);
+  return (c && c.nome) || l.pessoaNome || (l.tipo === 'venda' ? 'Consumidor não identificado' : 'Sem fornecedor');
+};
+
+// Pessoas que aparecem nos lançamentos, separadas em clientes e fornecedores.
+R.cvPessoas = function (tipo) {
+  var m = {};
+  R.relDados.lancamentos.forEach(function (l) { if (l.tipo === tipo) m[Rel.chavePessoa(l)] = R.cvNome(l); });
+  return Object.keys(m).map(function (k) { return [k, m[k]]; }).sort(function (a, b) { return a[1].localeCompare(b[1], 'pt-BR'); });
+};
+
+R.cvDocumento = function (l) {
+  if (l.tipo === 'compra') return '—';
+  var e = l.espelho;
+  if (!e) return 'Nada emitido';
+  if (e.situacao === 'emitida') return 'NF ' + e.nfNumero + ' série ' + e.nfSerie;
+  return 'Espelho nº ' + e.numero + ': ' + (R.SIT_ESPELHO[e.situacao] || [e.situacao])[0].replace(/^Espelho /, '').toLowerCase();
+};
+R.cvPagamento = function (l) { return !l.aberto ? 'Pago' : l.aberto < l.total ? 'Falta ' + R.fmtR(l.aberto) : 'Em aberto'; };
+R.cvItens = function (l) { return l.itemIds.map(function (id) { var i = R.porId(R.cad.itens, id); return i ? i.nome : '?'; }).join(', '); };
+
+// Filtros escolhidos, em texto (sai no relatório impresso e na planilha).
+R.cvResumoFiltros = function () {
+  var c = R.cvCfg, p = [R.rotulo(R.CV_TIPOS, c.tipo) || 'Compras e vendas'];
+  if (c.pessoa) p.push(R.rotulo(R.cvPessoas('venda').concat(R.cvPessoas('compra')), c.pessoa));
+  if (c.condicao) p.push(R.rotulo(R.CV_CONDICOES, c.condicao));
+  if (c.pagamento) p.push(R.rotulo(R.CV_PAGAMENTOS, c.pagamento));
+  if (c.documento) p.push(R.rotulo(R.CV_DOCUMENTOS, c.documento));
+  return p.length === 1 && !c.tipo ? 'todas as compras e vendas' : p.join(' · ');
+};
+
+R.htmlCompraVenda = function (per) {
+  if (!R.relDados.lancamentos) return '<div class="alerta aviso">Este relatório ainda não está disponível: o servidor precisa ser atualizado pelo escritório.</div>';
+  var c = R.cvCfg, grupo = function (tit, tipo) {
+    var l = c.tipo && c.tipo !== tipo ? [] : R.cvPessoas(tipo);
+    return l.length ? '<optgroup label="' + tit + '">' + R.opcoes(l, c.pessoa) + '</optgroup>' : '';
+  };
+  var campo = function (nome, rotulo, opcoes) { return '<label class="campo"><span>' + rotulo + '</span><select data-cv="' + nome + '">' + opcoes + '</select></label>'; };
+  var rotPessoa = c.tipo === 'venda' ? 'Cliente' : c.tipo === 'compra' ? 'Fornecedor' : 'Cliente ou fornecedor';
+  var temFiltro = Object.keys(c).some(function (k) { return c[k]; });
+  var html = '<div class="card nao-imprimir"><div class="grade2">' +
+    campo('tipo', 'Compra ou venda', R.opcoes(R.CV_TIPOS, c.tipo, 'Compras e vendas')) +
+    campo('pessoa', rotPessoa, '<option value="">Todos</option>' + grupo('Clientes', 'venda') + grupo('Fornecedores', 'compra')) +
+    campo('condicao', 'Condição', R.opcoes(R.CV_CONDICOES, c.condicao, 'À vista e a prazo')) +
+    campo('pagamento', 'Pagamento', R.opcoes(R.CV_PAGAMENTOS, c.pagamento, 'Pago e em aberto')) +
+    (c.tipo === 'compra' ? '' : campo('documento', 'Espelho e nota fiscal', R.opcoes(R.CV_DOCUMENTOS, c.documento, 'Todas as situações'))) + '</div>' +
+    (c.documento ? '<p class="muted">Espelho e nota são das vendas, por isso as compras ficam de fora deste filtro.</p>' : '') +
+    (temFiltro ? '<div class="botoes"><button class="btn" data-act="cvLimpar">Limpar filtros</button></div>' : '') + '</div>';
+
+  var r = Rel.compraVenda(R.relDados.lancamentos, per.de, per.ate, c);
+  if (!r.linhas.length) return html + '<div class="card"><p class="muted">Nada encontrado com estes filtros em ' + R.esc(per.nome) + '.</p></div>';
+  var kpi = function (rot, g, falta) {
+    return g.n ? '<div class="kpi"><span>' + rot + '</span><b>' + R.fmtR(g.total) + '</b><small>' + g.n + ' lançamento(s)' + (g.aberto ? ' · ' + falta + ' ' + R.fmtR(g.aberto) : '') + '</small></div>' : '';
+  };
+  html += '<div class="cards nao-imprimir">' + kpi('Vendas', r.venda, 'a receber') + kpi('Compras e despesas', r.compra, 'a pagar') + '</div>';
+  html += '<div class="card longo"><table class="cv"><thead><tr><th>Data</th><th>Cliente ou fornecedor</th><th>Condição</th><th>Espelho ou nota</th><th>Valor</th></tr></thead><tbody>' +
+    r.linhas.map(function (l) {
+      return '<tr><td class="cv-data">' + R.fmtData(l.data) + '<small>' + (l.tipo === 'venda' ? 'Venda' : 'Compra') + '</small></td>' +
+        '<td class="cv-pessoa"><b>' + R.esc(R.cvNome(l)) + '</b><small>' + R.esc(R.cvItens(l)) + '</small></td>' +
+        '<td class="cv-cond">' + R.rotulo(R.CV_CONDICOES, l.condicao) + '<small>' + R.esc(R.rotulo(R.FORMAS, l.formaPagamento)) + ' · ' + R.cvPagamento(l) + '</small></td>' +
+        '<td class="cv-doc' + (l.tipo === 'compra' ? ' vazio' : '') + '">' + R.esc(R.cvDocumento(l)) + '</td><td class="cv-valor">' + R.fmtR(l.total) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  var tot = function (rot, v) { return '<tr class="forte"><td>' + rot + '</td><td>' + R.fmtR(v) + '</td></tr>'; };
+  html += '<div class="card"><table class="conf">' +
+    (r.venda.n ? tot('Total de vendas (' + r.venda.n + ')', r.venda.total) + (r.venda.aberto ? '<tr><td>Falta receber</td><td>' + R.fmtR(r.venda.aberto) + '</td></tr>' : '') : '') +
+    (r.compra.n ? tot('Total de compras e despesas (' + r.compra.n + ')', r.compra.total) + (r.compra.aberto ? '<tr><td>Falta pagar</td><td>' + R.fmtR(r.compra.aberto) + '</td></tr>' : '') : '') + '</table>' +
+    (r.semNota ? '<p class="muted">' + R.fmtR(r.semNota) + ' em vendas ainda aguardam a nota fiscal. Esse valor só entra na DRE e no caixa depois que a nota for registrada.</p>' : '') + '</div>';
+  return html;
+};
+
+document.addEventListener('change', function (ev) {
+  var k = ev.target.dataset && ev.target.dataset.cv, c = R.cvCfg;
+  if (!k) return;
+  c[k] = ev.target.value;
+  if (k === 'tipo') {
+    if (c.tipo === 'compra') c.documento = '';
+    if (c.tipo && c.pessoa.indexOf(c.tipo + ':') !== 0) c.pessoa = ''; // cliente não vale para compras, e vice-versa
+  }
+  R.renderRel();
+});
+R.acoes.cvLimpar = function () { Object.keys(R.cvCfg).forEach(function (k) { R.cvCfg[k] = ''; }); R.renderRel(); };
+
+R.csvCompraVenda = function (per, L) {
+  var r = Rel.compraVenda(R.relDados.lancamentos, per.de, per.ate, R.cvCfg);
+  L.push(['Filtros', R.cvResumoFiltros()], [], ['Data', 'Tipo', 'Cliente ou fornecedor', 'Itens', 'Condição', 'Forma de pagamento', 'Pagamento', 'Espelho ou nota', 'Valor', 'Em aberto']);
+  r.linhas.forEach(function (l) {
+    L.push([R.fmtData(l.data), l.tipo === 'venda' ? 'Venda' : 'Compra', R.cvNome(l), R.cvItens(l), R.rotulo(R.CV_CONDICOES, l.condicao), R.rotulo(R.FORMAS, l.formaPagamento),
+      !l.aberto ? 'Pago' : l.aberto < l.total ? 'Pago em parte' : 'Em aberto', R.cvDocumento(l), R.csvNum(l.total), R.csvNum(l.aberto)]);
+  });
+  L.push([], ['Total de vendas', '', '', '', '', '', '', '', R.csvNum(r.venda.total), R.csvNum(r.venda.aberto)], ['Total de compras e despesas', '', '', '', '', '', '', '', R.csvNum(r.compra.total), R.csvNum(r.compra.aberto)]);
 };
 
 /* Estoque por contagem: o saldo oficial é o que foi contado.
@@ -2837,7 +3002,7 @@ R.acoes.csvContagem = function () {
       l.precoUnitario ? n(Math.round(l.precoUnitario * 100) / 100) : '', l.valor === null ? '' : R.csvNum(l.valor)]);
   });
   L.push([], ['Valor estimado do estoque', '', '', '', '', '', '', '', '', R.csvNum(e.valorTotal)]);
-  R.baixarCsv('sistema-rural-estoque-' + e.atual.data + '.csv', L);
+  R.baixarCsv('caderno-do-campo-estoque-' + e.atual.data + '.csv', L);
 };
 
 /* Moldura do app (topo e navegação) e inicialização. */
