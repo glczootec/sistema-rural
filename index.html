@@ -14,7 +14,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "ed7b258ce064";</script>
+<script>window.R_VERSAO = "175ba7a1e109";</script>
 
 <style>
 :root {
@@ -262,17 +262,23 @@ table.estoque td:first-child { white-space: normal; overflow-wrap: anywhere; }
 /* ---------- Relatório de compras e vendas ---------- */
 table.cv { width: 100%; border-collapse: collapse; font-size: .88rem; font-variant-numeric: tabular-nums; }
 table.cv th { text-align: left; color: var(--muted); font-weight: 600; font-size: .8rem; padding: 4px; border-bottom: 1px solid var(--borda); }
-table.cv td { padding: 7px 4px; border-bottom: 1px solid var(--borda); vertical-align: top; overflow-wrap: anywhere; }
+table.cv td { padding: 7px 4px 3px; vertical-align: top; overflow-wrap: anywhere; }
+table.cv .cv-itens td { padding: 0 4px 8px; border-bottom: 1px solid var(--borda); }
+table.cv .cv-itens div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 8px; background: var(--bg); }
+table.cv .cv-itens div span:last-child { white-space: nowrap; }
+table.cv .cv-itens small { display: inline; }
+table.soma-itens td:first-child { overflow-wrap: anywhere; }
 table.cv small { display: block; color: var(--muted); font-size: .78rem; }
 table.cv .cv-data, table.cv .cv-valor { white-space: nowrap; }
 table.cv .cv-valor, table.cv th:last-child { text-align: right; }
 table.cv .cv-valor { font-weight: 700; }
 @media screen and (max-width: 560px) {
-  table.cv, table.cv tbody { display: block; }
+  table.cv, table.cv tbody, table.cv .cv-itens td { display: block; }
+  table.soma-itens { font-size: .78rem; }
   table.cv thead { display: none; }
-  table.cv tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 0; border-bottom: 1px solid var(--borda); }
-  table.cv tr:last-child { border-bottom: 0; }
-  table.cv td { border: 0; padding: 0; }
+  table.cv tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 10px 0 4px; }
+  table.cv tr.cv-itens { display: block; padding: 0 0 10px; border-bottom: 1px solid var(--borda); }
+  table.cv td, table.cv .cv-itens td { border: 0; padding: 0; }
   table.cv .cv-pessoa { grid-area: 1 / 1; }
   table.cv .cv-valor { grid-area: 1 / 2; }
   table.cv .cv-data { grid-area: 2 / 2; text-align: right; }
@@ -282,9 +288,16 @@ table.cv .cv-valor { font-weight: 700; }
 }
 @media print {
   .card.longo { break-inside: auto; }
-  .card.longo tr, .kpi { break-inside: avoid; }
+  .card.longo tr, table.cv tbody, .kpi { break-inside: avoid; }
   table.cv { font-size: 9pt; }
-  table.cv td { padding: 3px 4px; }
+  table.cv td { padding: 3px 4px 1px; }
+  table.soma-itens td { padding: 2px 4px; }
+  table.conf { font-size: 9.5pt; }
+  table.conf td { padding: 2px 4px; }
+  .card h2 { font-size: 11pt; margin: 4px 0; }
+  .card p.muted { font-size: 8.5pt; }
+  table.cv .cv-itens td { padding-bottom: 4px; }
+  table.cv .cv-itens div { padding: 0 8px; background: none; }
   .cards { grid-template-columns: repeat(4, 1fr); gap: 6px; }
   .kpi { padding: 6px 8px; box-shadow: none; }
   .kpi b { font-size: 11pt; }
@@ -2454,7 +2467,8 @@ Rel.estoque = function (contagens, movimentos, itens, contagemId) {
 Rel.chavePessoa = function (l) { return l.tipo + ':' + (l.pessoaId || ''); };
 Rel.documento = function (l) { return l.tipo !== 'venda' ? '' : !l.espelho ? 'nada' : l.espelho.situacao === 'emitida' ? 'nota' : 'espelho'; };
 Rel.compraVenda = function (lancs, de, ate, f) {
-  var g = { venda: { n: 0, total: 0, aberto: 0 }, compra: { n: 0, total: 0, aberto: 0 }, semNota: 0 };
+  var novo = function () { return { n: 0, total: 0, aberto: 0, valorItens: 0, itens: {} }; };
+  var g = { venda: novo(), compra: novo(), semNota: 0 };
   g.linhas = lancs.filter(function (l) {
     return Rel.noPeriodo(l.data, de, ate) && (!f.tipo || l.tipo === f.tipo) && (!f.pessoa || Rel.chavePessoa(l) === f.pessoa) &&
       (!f.condicao || l.condicao === f.condicao) && (!f.pagamento || (l.aberto > 0) === (f.pagamento === 'aberto')) &&
@@ -2463,6 +2477,10 @@ Rel.compraVenda = function (lancs, de, ate, f) {
   g.linhas.forEach(function (l) {
     var t = g[l.tipo];
     t.n++; t.total += l.total; t.aberto += l.aberto;
+    l.itens.forEach(function (i) { // [itemId, quantidade, valor unitário, valor total]
+      var s = t.itens[i[0]] = t.itens[i[0]] || { qtd: 0, valor: 0 };
+      s.qtd = Math.round((s.qtd + i[1]) * 1000) / 1000; s.valor += i[3]; t.valorItens += i[3];
+    });
     if (l.status === 'aguardando_nota') g.semNota += l.total;
   });
   return g;
@@ -2517,7 +2535,7 @@ R.renderRel = function () {
   html += '</div>';
   if (r.fechadoAte) html += '<p class="muted nao-imprimir">Período fechado até ' + r.fechadoAte.slice(5) + '/' + r.fechadoAte.slice(0, 4) + '.</p>';
   html += '<div class="so-impressao"><h2>' + R.esc(R.empresa.nome) + '</h2><p>' + R.esc(R.fmtDoc(R.empresa.documento)) + ' · ' + ({ dre: 'DRE', produtos: 'Faturamento e margem por produto', balancete: 'Balancete', cv: 'Relatório de compras e vendas' }[c.aba]) + ' · ' + R.esc(per.nome) + '</p>' +
-    (c.aba === 'cv' && r.lancamentos ? '<p>Filtros: ' + R.esc(R.cvResumoFiltros()) + '</p>' : '') + '</div>';
+    (c.aba === 'cv' && R.cvDisponivel() ? '<p>Filtros: ' + R.esc(R.cvResumoFiltros()) + '</p>' : '') + '</div>';
   if (c.aba === 'dre') html += R.htmlDre(per);
   else if (c.aba === 'produtos') html += R.htmlProdutos(per);
   else if (c.aba === 'cv') html += R.htmlCompraVenda(per);
@@ -2674,7 +2692,7 @@ R.acoes.exportarRel = function () {
     });
     L.push(['Não distribuído', '', '', '', '', '', '', '', '', '', '', '', R.csvNum(p.naoDistribuido)], ['Total (resultado da DRE)', '', '', '', '', '', '', '', '', '', '', '', R.csvNum(p.total)]);
   } else if (c.aba === 'cv') {
-    if (!R.relDados.lancamentos) return;
+    if (!R.cvDisponivel()) return;
     R.csvCompraVenda(per, L);
   } else {
     var b = Rel.balancete(R.relDados.partidas, R.cad.plano, per.de, per.ate);
@@ -2781,7 +2799,22 @@ R.cvDocumento = function (l) {
   return 'Espelho nº ' + e.numero + ': ' + (R.SIT_ESPELHO[e.situacao] || [e.situacao])[0].replace(/^Espelho /, '').toLowerCase();
 };
 R.cvPagamento = function (l) { return !l.aberto ? 'Pago' : l.aberto < l.total ? 'Falta ' + R.fmtR(l.aberto) : 'Em aberto'; };
-R.cvItens = function (l) { return l.itemIds.map(function (id) { var i = R.porId(R.cad.itens, id); return i ? i.nome : '?'; }).join(', '); };
+R.cvItem = function (id) { return R.porId(R.cad.itens, id) || { nome: '?', unidade: '' }; };
+R.cvPreco = function (reais) { return reais.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 4 }); };
+// Soma de cada item no período, em ordem alfabética.
+R.cvSomaItens = function (g) {
+  return Object.keys(g.itens).map(function (id) { var i = R.cvItem(id); return { nome: i.nome, unidade: i.unidade, qtd: g.itens[id].qtd, valor: g.itens[id].valor }; })
+    .sort(function (a, b) { return a.nome.localeCompare(b.nome, 'pt-BR'); });
+};
+R.htmlSomaItens = function (titulo, g) {
+  if (!g.n) return '';
+  var dif = g.total - g.valorItens;
+  return '<div class="card longo"><h2>' + titulo + '</h2><table class="tabela soma-itens"><thead><tr><th>Item</th><th>Quantidade</th><th>Preço médio</th><th>Total</th></tr></thead><tbody>' +
+    R.cvSomaItens(g).map(function (i) {
+      return '<tr><td>' + R.esc(i.nome) + '</td><td>' + R.fmtNum(i.qtd) + ' ' + R.esc(i.unidade) + '</td><td>' + R.fmtR(Math.round(i.valor / i.qtd)) + '</td><td>' + R.fmtR(i.valor) + '</td></tr>';
+    }).join('') + (dif ? '<tr><td colspan="3">Fretes e acréscimos, menos descontos</td><td>' + R.valorDre(dif) + '</td></tr>' : '') +
+    '<tr class="total"><td colspan="3">Total</td><td>' + R.fmtR(g.total) + '</td></tr></tbody></table></div>';
+};
 
 // Filtros escolhidos, em texto (sai no relatório impresso e na planilha).
 R.cvResumoFiltros = function () {
@@ -2793,8 +2826,9 @@ R.cvResumoFiltros = function () {
   return p.length === 1 && !c.tipo ? 'todas as compras e vendas' : p.join(' · ');
 };
 
+R.cvDisponivel = function () { var l = R.relDados.lancamentos; return !!l && (!l.length || !!l[0].itens); };
 R.htmlCompraVenda = function (per) {
-  if (!R.relDados.lancamentos) return '<div class="alerta aviso">Este relatório ainda não está disponível: o servidor precisa ser atualizado pelo escritório.</div>';
+  if (!R.cvDisponivel()) return '<div class="alerta aviso">Este relatório ainda não está disponível: o servidor precisa ser atualizado pelo escritório.</div>';
   var c = R.cvCfg, grupo = function (tit, tipo) {
     var l = c.tipo && c.tipo !== tipo ? [] : R.cvPessoas(tipo);
     return l.length ? '<optgroup label="' + tit + '">' + R.opcoes(l, c.pessoa) + '</optgroup>' : '';
@@ -2817,13 +2851,17 @@ R.htmlCompraVenda = function (per) {
     return g.n ? '<div class="kpi"><span>' + rot + '</span><b>' + R.fmtR(g.total) + '</b><small>' + g.n + ' lançamento(s)' + (g.aberto ? ' · ' + falta + ' ' + R.fmtR(g.aberto) : '') + '</small></div>' : '';
   };
   html += '<div class="cards nao-imprimir">' + kpi('Vendas', r.venda, 'a receber') + kpi('Compras e despesas', r.compra, 'a pagar') + '</div>';
-  html += '<div class="card longo"><table class="cv"><thead><tr><th>Data</th><th>Cliente ou fornecedor</th><th>Condição</th><th>Espelho ou nota</th><th>Valor</th></tr></thead><tbody>' +
+  html += '<div class="card longo"><table class="cv"><thead><tr><th>Data</th><th>Cliente ou fornecedor</th><th>Condição</th><th>Espelho ou nota</th><th>Valor</th></tr></thead>' +
     r.linhas.map(function (l) {
-      return '<tr><td class="cv-data">' + R.fmtData(l.data) + '<small>' + (l.tipo === 'venda' ? 'Venda' : 'Compra') + '</small></td>' +
-        '<td class="cv-pessoa"><b>' + R.esc(R.cvNome(l)) + '</b><small>' + R.esc(R.cvItens(l)) + '</small></td>' +
+      return '<tbody><tr><td class="cv-data">' + R.fmtData(l.data) + '<small>' + (l.tipo === 'venda' ? 'Venda' : 'Compra') + '</small></td>' +
+        '<td class="cv-pessoa"><b>' + R.esc(R.cvNome(l)) + '</b></td>' +
         '<td class="cv-cond">' + R.rotulo(R.CV_CONDICOES, l.condicao) + '<small>' + R.esc(R.rotulo(R.FORMAS, l.formaPagamento)) + ' · ' + R.cvPagamento(l) + '</small></td>' +
-        '<td class="cv-doc' + (l.tipo === 'compra' ? ' vazio' : '') + '">' + R.esc(R.cvDocumento(l)) + '</td><td class="cv-valor">' + R.fmtR(l.total) + '</td></tr>';
-    }).join('') + '</tbody></table></div>';
+        '<td class="cv-doc' + (l.tipo === 'compra' ? ' vazio' : '') + '">' + R.esc(R.cvDocumento(l)) + '</td><td class="cv-valor">' + R.fmtR(l.total) + '</td></tr><tr class="cv-itens"><td colspan="5">' + l.itens.map(function (i) {
+          var it = R.cvItem(i[0]);
+          return '<div><span>' + R.esc(it.nome) + ' <small>' + R.fmtNum(i[1]) + ' ' + R.esc(it.unidade) + ' × ' + R.cvPreco(i[2]) + '</small></span><span>' + R.fmtR(i[3]) + '</span></div>';
+        }).join('') + '</td></tr></tbody>';
+    }).join('') + '</table></div>';
+  html += R.htmlSomaItens('Resumo dos itens vendidos', r.venda) + R.htmlSomaItens('Resumo dos itens comprados', r.compra);
   var tot = function (rot, v) { return '<tr class="forte"><td>' + rot + '</td><td>' + R.fmtR(v) + '</td></tr>'; };
   html += '<div class="card"><table class="conf">' +
     (r.venda.n ? tot('Total de vendas (' + r.venda.n + ')', r.venda.total) + (r.venda.aberto ? '<tr><td>Falta receber</td><td>' + R.fmtR(r.venda.aberto) + '</td></tr>' : '') : '') +
@@ -2846,12 +2884,19 @@ R.acoes.cvLimpar = function () { Object.keys(R.cvCfg).forEach(function (k) { R.c
 
 R.csvCompraVenda = function (per, L) {
   var r = Rel.compraVenda(R.relDados.lancamentos, per.de, per.ate, R.cvCfg);
-  L.push(['Filtros', R.cvResumoFiltros()], [], ['Data', 'Tipo', 'Cliente ou fornecedor', 'Itens', 'Condição', 'Forma de pagamento', 'Pagamento', 'Espelho ou nota', 'Valor', 'Em aberto']);
+  L.push(['Filtros', R.cvResumoFiltros()], [], ['Data', 'Tipo', 'Cliente ou fornecedor', 'Condição', 'Forma de pagamento', 'Pagamento', 'Espelho ou nota', 'Valor', 'Em aberto']);
   r.linhas.forEach(function (l) {
-    L.push([R.fmtData(l.data), l.tipo === 'venda' ? 'Venda' : 'Compra', R.cvNome(l), R.cvItens(l), R.rotulo(R.CV_CONDICOES, l.condicao), R.rotulo(R.FORMAS, l.formaPagamento),
+    L.push([R.fmtData(l.data), l.tipo === 'venda' ? 'Venda' : 'Compra', R.cvNome(l), R.rotulo(R.CV_CONDICOES, l.condicao), R.rotulo(R.FORMAS, l.formaPagamento),
       !l.aberto ? 'Pago' : l.aberto < l.total ? 'Pago em parte' : 'Em aberto', R.cvDocumento(l), R.csvNum(l.total), R.csvNum(l.aberto)]);
   });
-  L.push([], ['Total de vendas', '', '', '', '', '', '', '', R.csvNum(r.venda.total), R.csvNum(r.venda.aberto)], ['Total de compras e despesas', '', '', '', '', '', '', '', R.csvNum(r.compra.total), R.csvNum(r.compra.aberto)]);
+  L.push([], ['Total de vendas', '', '', '', '', '', '', R.csvNum(r.venda.total), R.csvNum(r.venda.aberto)], ['Total de compras e despesas', '', '', '', '', '', '', R.csvNum(r.compra.total), R.csvNum(r.compra.aberto)]);
+  var n = function (v) { return String(v).replace('.', ','); };
+  L.push([], ['Itens por data'], ['Data', 'Tipo', 'Cliente ou fornecedor', 'Item', 'Quantidade', 'Unidade', 'Valor unitário', 'Valor total']);
+  r.linhas.forEach(function (l) {
+    l.itens.forEach(function (i) { var it = R.cvItem(i[0]); L.push([R.fmtData(l.data), l.tipo === 'venda' ? 'Venda' : 'Compra', R.cvNome(l), it.nome, n(i[1]), it.unidade, n(i[2]), R.csvNum(i[3])]); });
+  });
+  L.push([], ['Resumo dos itens'], ['Tipo', 'Item', 'Quantidade', 'Unidade', 'Valor total']);
+  [['Venda', r.venda], ['Compra', r.compra]].forEach(function (g) { R.cvSomaItens(g[1]).forEach(function (i) { L.push([g[0], i.nome, n(i.qtd), i.unidade, R.csvNum(i.valor)]); }); });
 };
 
 /* Estoque por contagem: o saldo oficial é o que foi contado.
