@@ -14,7 +14,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "6c7b1a07d817";</script>
+<script>window.R_VERSAO = "2da8b23e1db8";</script>
 <link rel="preconnect" href="https://script.google.com" crossorigin>
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 
@@ -514,7 +514,7 @@ R.tratarResposta = function (txt) {
 // Tempo de cada ida ao servidor, guardado neste aparelho (só o nome da ação e os tempos), para a tela de velocidade.
 R.anotarTempo = function (acao, ini, r, erro) {
   var lista = R.temposAnotados();
-  lista.unshift([Date.now(), acao, Math.round(performance.now() - ini), r && typeof r._ms === 'number' ? r._ms : -1, erro ? 1 : 0]);
+  lista.unshift([Date.now(), acao, Math.round(performance.now() - ini), r && typeof r._ms === 'number' ? r._ms : -1, erro ? 1 : 0, (r || erro || {})._tentativas || 1]);
   R.guardar('rural_tempos', JSON.stringify(lista.slice(0, 60)));
 };
 R.temposAnotados = function () { try { return JSON.parse(R.ler('rural_tempos') || '[]'); } catch (e) { return []; } };
@@ -525,33 +525,70 @@ R.chamar = function (acao, payload, prazoMs) {
   var pediu = payload && payload._diag;
   return R.chamarServidor(acao, payload, prazoMs).then(function (r) {
     R.anotarTempo(acao, ini, r);
-    delete r._ms; // não entra nos dados guardados (senão a tela acharia que tudo mudou)
+    delete r._ms; delete r._tentativas; // não entram nos dados guardados (senão a tela acharia que tudo mudou)
     if (!pediu) delete r._etapas;
     return r;
   }, function (e) { R.anotarTempo(acao, ini, null, e); throw e; });
 };
+// Ações que não são mandadas de novo: senhas (cada pedido conta como uma tentativa) e a demonstração (demorada).
+R.SEM_REPETIR = ['login', 'esqueciSenha', 'redefinirSenha', 'trocarSenha', 'salvarUsuario', 'novaSenhaUsuario', 'criarDemonstracao'];
+R.novoPedido = function () {
+  var a = new Uint8Array(16);
+  (window.crypto || window.msCrypto).getRandomValues(a);
+  return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+};
+// O Google às vezes recebe o pedido e não devolve resposta nenhuma (a tela ficaria parada até o prazo acabar).
+// Se não houver resposta em alguns segundos, manda o mesmo pedido outra vez e fica com a primeira resposta que chegar.
+R.REPETIR_APOS = [5000, 12000];
+R.buscarComRepeticao = function (corpo, prazoMs, repetir) {
+  return new Promise(function (ok, falhou) {
+    var abertas = [], fim = false, n = 0, tExtra = null;
+    var acabar = function (txt, erro) {
+      if (fim) return;
+      fim = true;
+      clearTimeout(tPrazo); clearTimeout(tExtra);
+      abertas.forEach(function (c) { if (c) c.abort(); });
+      if (erro) { erro._tentativas = n; falhou(erro); } else ok({ txt: txt, n: n });
+    };
+    var tPrazo = setTimeout(function () { acabar(null, new Error('O servidor do Google não respondeu. Verifique a internet e tente de novo.')); }, prazoMs);
+    var disparar = function () {
+      if (fim) return;
+      n++;
+      var ctrl = window.AbortController ? new AbortController() : null;
+      abertas.push(ctrl);
+      var tirar = function () { var i = abertas.indexOf(ctrl); if (i >= 0) abertas.splice(i, 1); };
+      fetch(window.R_API, {
+        method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: corpo, signal: ctrl ? ctrl.signal : undefined
+      }).then(function (resp) {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        return resp.text();
+      }).then(function (txt) { tirar(); acabar(txt); }, function () {
+        tirar();
+        if (fim || abertas.length) return; // outra tentativa ainda pode responder
+        if (repetir && n < 3) { clearTimeout(tExtra); tExtra = setTimeout(disparar, 1000); return; }
+        acabar(null, new Error('Não foi possível falar com o servidor. Verifique a internet e tente de novo.'));
+      });
+      if (repetir && n <= R.REPETIR_APOS.length) { clearTimeout(tExtra); tExtra = setTimeout(disparar, R.REPETIR_APOS[n - 1]); }
+    };
+    disparar();
+  });
+};
+
 R.chamarServidor = function (acao, payload, prazoMs) {
   var p = {};
   Object.keys(payload || {}).forEach(function (k) { p[k] = payload[k]; });
   if (p._diag === undefined) p._diag = true;
+  var repetir = R.SEM_REPETIR.indexOf(acao) < 0 && !(prazoMs > 90000);
+  // Gravação com número próprio: se o pedido for mandado de novo, o servidor não grava duas vezes.
+  if (repetir && R.LEITURAS.indexOf(acao) < 0) p._req = R.novoPedido();
   var corpo = JSON.stringify(p);
   // Versão site: fala com o Google sem cookies, então várias contas Google no navegador não atrapalham.
-  if (window.R_API) {
-    var ctrl = window.AbortController ? new AbortController() : null;
-    var prazo = ctrl ? setTimeout(function () { ctrl.abort(); }, prazoMs || 90000) : null;
-    return fetch(window.R_API, {
-      method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ token: R.token, acao: acao, payload: corpo }),
-      signal: ctrl ? ctrl.signal : undefined
-    }).then(function (resp) {
-      clearTimeout(prazo);
-      return resp.text();
-    }, function () {
-      clearTimeout(prazo);
-      throw new Error('Não foi possível falar com o servidor. Verifique a internet e tente de novo.');
-    }).then(R.tratarResposta);
-  }
+  if (window.R_API) return R.buscarComRepeticao(JSON.stringify({ token: R.token, acao: acao, payload: corpo }), prazoMs || 90000, repetir).then(function (x) {
+    var r = R.tratarResposta(x.txt);
+    r._tentativas = x.n;
+    return r;
+  }, function (e) { e._tentativas = e._tentativas || 1; throw e; });
   // Versão aberta direto pelo Google (link /exec).
   return new Promise(function (resolve, reject) {
     google.script.run
@@ -1294,7 +1331,7 @@ R.telas.velocidade = function () {
     (lista.length ? '<p class="muted">"Servidor" é o trabalho feito na planilha. O resto do tempo é a internet e o Google. Se algo estiver lento, me envie um print desta tela.</p>' +
       '<table class="tabela tempos"><thead><tr><th>Quando</th><th>Ação</th><th>Total</th><th>Servidor</th></tr></thead><tbody>' + lista.slice(0, 30).map(function (x) {
         var d = new Date(x[0]), p = function (n) { return ('0' + n).slice(-2); };
-        return '<tr><td>' + p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + '</td><td>' + R.esc(R.NOMES_ACAO[x[1]] || x[1]) + (x[4] ? ' <small>(erro)</small>' : '') +
+        return '<tr><td>' + p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + '</td><td>' + R.esc(R.NOMES_ACAO[x[1]] || x[1]) + (x[4] ? ' <small>(erro)</small>' : '') + (x[5] > 1 ? ' <small>(' + x[5] + ' tentativas)</small>' : '') +
           '</td><td><b>' + s(x[2]) + '</b></td><td>' + s(x[3]) + '</td></tr>';
       }).join('') + '</tbody></table>' : '<p class="muted">Ainda não há ações anotadas neste aparelho.</p>') + '</div>' +
     '<div class="card"><h2>Teste de velocidade</h2><p class="muted">Faz as mesmas consultas das telas principais, duas vezes cada, e mostra quanto tempo levou. ' +
