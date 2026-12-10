@@ -14,7 +14,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Caderno do Campo">
 <script>window.R_API = "https://script.google.com/macros/s/AKfycby9bNmqoZXxLt8caQyr8baBLpDBuQOp97L6Sv-4VS14SyvEKu3eKSFcWOreIuUYuVLF/exec";</script>
-<script>window.R_VERSAO = "913938b0b13c";</script>
+<script>window.R_VERSAO = "6c7b1a07d817";</script>
 <link rel="preconnect" href="https://script.google.com" crossorigin>
 <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 
@@ -363,6 +363,9 @@ nav#nav button.ativo svg { background: var(--pri-claro); border-radius: 99px; }
 .logo span { font-size: .95rem; }
 .toast { background: #13232b; }
 
+/* Tela de velocidade */
+table.tempos td:nth-child(2), table.tempos th:nth-child(2) { text-align: left; white-space: normal; }
+
 </style>
 </head>
 <body>
@@ -508,9 +511,30 @@ R.tratarResposta = function (txt) {
   return r;
 };
 
+// Tempo de cada ida ao servidor, guardado neste aparelho (só o nome da ação e os tempos), para a tela de velocidade.
+R.anotarTempo = function (acao, ini, r, erro) {
+  var lista = R.temposAnotados();
+  lista.unshift([Date.now(), acao, Math.round(performance.now() - ini), r && typeof r._ms === 'number' ? r._ms : -1, erro ? 1 : 0]);
+  R.guardar('rural_tempos', JSON.stringify(lista.slice(0, 60)));
+};
+R.temposAnotados = function () { try { return JSON.parse(R.ler('rural_tempos') || '[]'); } catch (e) { return []; } };
+
 R.chamar = function (acao, payload, prazoMs) {
   R.ultimaChamada = Date.now();
-  var corpo = JSON.stringify(payload || {});
+  var ini = performance.now();
+  var pediu = payload && payload._diag;
+  return R.chamarServidor(acao, payload, prazoMs).then(function (r) {
+    R.anotarTempo(acao, ini, r);
+    delete r._ms; // não entra nos dados guardados (senão a tela acharia que tudo mudou)
+    if (!pediu) delete r._etapas;
+    return r;
+  }, function (e) { R.anotarTempo(acao, ini, null, e); throw e; });
+};
+R.chamarServidor = function (acao, payload, prazoMs) {
+  var p = {};
+  Object.keys(payload || {}).forEach(function (k) { p[k] = payload[k]; });
+  if (p._diag === undefined) p._diag = true;
+  var corpo = JSON.stringify(p);
   // Versão site: fala com o Google sem cookies, então várias contas Google no navegador não atrapalham.
   if (window.R_API) {
     var ctrl = window.AbortController ? new AbortController() : null;
@@ -1246,18 +1270,35 @@ R.telas.mais = function () {
     html += '<h2 class="grupo">Escritório</h2>' +
       (e ? item('plano', 'Plano de contas', 'Contas e categorias da empresa aberta') + item('fechamento', 'Fechamento de período', 'Bloqueia alterações nos meses já conferidos') : '') +
       item('empresas', 'Empresas', 'Cadastrar e editar empresas') + item('usuarios', 'Usuários', 'Acessos e senhas temporárias') +
-      (e ? item('velocidade', 'Teste de velocidade', 'Mede quanto o servidor do Google demora em cada tela') : '') +
       '<button class="item" data-act="criarDemonstracao"><b>Criar empresa de demonstração</b><small>Uma empresa separada, com um mês de lançamentos de exemplo para conferir as telas e os relatórios</small></button>';
   }
-  html += '<h2 class="grupo">Conta</h2>' + item('conta', 'Minha conta', 'Trocar a senha e sair do sistema');
+  html += '<h2 class="grupo">Conta</h2>' + item('conta', 'Minha conta', 'Trocar a senha e sair do sistema') +
+    (e ? item('velocidade', 'Velocidade', 'Quanto tempo cada ação levou neste aparelho') : '');
   R.pintar(html);
 };
 R.telas.escritorio = function () { R.telas.mais(); };
 
 // ---------- Teste de velocidade (contador) ----------
+R.NOMES_ACAO = {
+  ping: 'Manter a conexão', eu: 'Abrir o app', login: 'Entrar', abrirEmpresa: 'Abrir a empresa', salvarLancamento: 'Salvar lançamento', excluirLancamento: 'Excluir lançamento',
+  listarLancamentos: 'Lançamentos do mês', listarAbertos: 'A pagar e a receber', registrarBaixa: 'Registrar pagamento', fluxoCaixa: 'Fluxo de caixa',
+  listarMovimentos: 'Caixa e movimentos', salvarMovimento: 'Salvar movimento', listarNotas: 'Notas e espelhos', gerarEspelho: 'Gerar espelho', abrirEspelho: 'Abrir espelho',
+  decidirEspelho: 'Aprovar ou recusar espelho', registrarNota: 'Registrar nota fiscal', dadosRelatorios: 'Relatórios', listarEstoque: 'Estoque', salvarContagem: 'Salvar contagem',
+  salvarItem: 'Salvar item', salvarCliente: 'Salvar cliente', salvarFornecedor: 'Salvar fornecedor', dadosEmpresa: 'Cadastros', sair: 'Sair', salvarEmitente: 'Salvar emitente', listarEmpresas: 'Lista de empresas', salvarEmpresa: 'Salvar empresa',
+  trocarSenha: 'Trocar senha', excluirMovimento: 'Excluir movimento', desfazerDecisao: 'Desfazer aprovação', cancelarNota: 'Cancelar nota', excluirContagem: 'Excluir contagem'
+};
 R.telas.velocidade = function () {
-  R.pintar('<h1>Teste de velocidade</h1><p class="muted">Faz as mesmas consultas das telas principais, duas vezes cada, e mostra quanto tempo levou. ' +
-    'Nada é gravado. Leva cerca de 30 segundos.</p><div class="botoes"><button class="btn primario" data-act="rodarVelocidade">Começar</button></div><div id="velRes"></div>');
+  var s = function (ms) { return ms < 0 ? '—' : (ms / 1000).toFixed(1).replace('.', ',') + ' s'; };
+  var lista = R.temposAnotados();
+  R.pintar('<h1>Velocidade</h1><div class="card"><h2>Últimas ações neste aparelho</h2>' +
+    (lista.length ? '<p class="muted">"Servidor" é o trabalho feito na planilha. O resto do tempo é a internet e o Google. Se algo estiver lento, me envie um print desta tela.</p>' +
+      '<table class="tabela tempos"><thead><tr><th>Quando</th><th>Ação</th><th>Total</th><th>Servidor</th></tr></thead><tbody>' + lista.slice(0, 30).map(function (x) {
+        var d = new Date(x[0]), p = function (n) { return ('0' + n).slice(-2); };
+        return '<tr><td>' + p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + '</td><td>' + R.esc(R.NOMES_ACAO[x[1]] || x[1]) + (x[4] ? ' <small>(erro)</small>' : '') +
+          '</td><td><b>' + s(x[2]) + '</b></td><td>' + s(x[3]) + '</td></tr>';
+      }).join('') + '</tbody></table>' : '<p class="muted">Ainda não há ações anotadas neste aparelho.</p>') + '</div>' +
+    '<div class="card"><h2>Teste de velocidade</h2><p class="muted">Faz as mesmas consultas das telas principais, duas vezes cada, e mostra quanto tempo levou. ' +
+    'Nada é gravado. Leva cerca de 30 segundos.</p><div class="botoes"><button class="btn primario" data-act="rodarVelocidade">Começar</button></div><div id="velRes"></div></div>');
 };
 
 R.acoes.rodarVelocidade = function (el) {
@@ -2050,10 +2091,6 @@ R.forms.entregas = function () {
 };
 
 // ---------- Documento do espelho ----------
-R.linhasPagamento = function (d) {
-  var um = function (p) { return R.rotulo(R.FORMAS, p.formaPagamento) + ' · ' + (p.condicao === 'prazo' ? 'a prazo' : 'à vista'); };
-  return d.pagamentos && d.pagamentos.length > 1 ? d.pagamentos.map(function (p) { return um(p) + ' – ' + R.fmtR(p.total); }) : [um(d)];
-};
 R.itensEntrega = function (en) { return en.itens.map(function (i) { return R.fmtNum(i[1]) + ' ' + i[2] + ' ' + i[0]; }).join(', '); };
 
 R.blocoPessoa = function (titulo, p) {
@@ -2079,8 +2116,6 @@ R.docEspelho = function (e) {
     (d.entregas ? '<table class="doc-entregas"><thead><tr><th>Entrega</th><th>Produtos</th><th>Valor</th></tr></thead><tbody>' + d.entregas.map(function (en) {
       return '<tr><td>' + R.fmtData(en.data) + '</td><td>' + R.esc(R.itensEntrega(en)) + '</td><td>' + R.fmtR(en.total) + '</td></tr>';
     }).join('') + '</tbody></table>' : '') +
-    '<div class="doc-bloco"><h4>Pagamento</h4>' + R.linhasPagamento(d).map(R.esc).join('<br>') +
-    (d.parcelas.length ? '<br>' + d.parcelas.map(function (p) { return p.numero + 'ª: ' + R.fmtData(p.vencimento) + ' – ' + R.fmtR(p.valor); }).join('<br>') : '') + '</div>' +
     (d.observacao ? '<div class="doc-bloco"><h4>Observação</h4>' + R.esc(d.observacao) + '</div>' : '') +
     '<div class="doc-assinatura"><div>Conferido e aprovado por: ______________________________</div><div>Data: ____/____/______ &nbsp; Assinatura: ______________________</div></div>' +
     '<p class="doc-rodape">Documento para conferência antes da emissão da nota fiscal. Não substitui a nota fiscal.</p></article>';
@@ -2131,7 +2166,7 @@ R.editarEspelho = function (e) {
   var d = JSON.parse(e.dados), ids = (e.lancamentoIds || e.lancamentoId).split(',');
   var entregas = (d.entregas || [{ id: e.lancamentoId, data: d.data, total: d.total }]).filter(function (en) { return ids.indexOf(en.id) >= 0; });
   return '<div class="card editar-espelho"><h2>Editar o espelho</h2><div class="botoes"><button class="btn" data-act="escolherEntregas" data-id="' + R.esc(e.id) + '">Escolher as entregas</button></div>' +
-    '<details><summary>Mudar quantidade, preço ou vencimento</summary>' + entregas.map(function (en) {
+    '<details><summary>Mudar quantidade ou preço</summary>' + entregas.map(function (en) {
       return '<button class="item" data-act="editarVendaEspelho" data-lanc="' + R.esc(en.id) + '" data-mes="' + en.data.slice(0, 7) + '"><div class="lanc-linha"><b>Venda de ' + R.fmtData(en.data) + '</b><b class="valor">' + R.fmtR(en.total) + '</b></div><small>Toque para corrigir a venda</small></button>';
     }).join('') + '</details></div>';
 };
@@ -2145,8 +2180,6 @@ R.textoWhats = function (e) {
     (d.frete ? '\nFrete: ' + R.fmtR(d.frete) : '') + (d.acrescimos ? '\nOutras despesas: ' + R.fmtR(d.acrescimos) : '') + (d.desconto ? '\nDesconto: −' + R.fmtR(d.desconto) : '') +
     '\n*Total: ' + R.fmtR(d.total) + '*' +
     (d.entregas ? '\n\nEntregas:\n' + d.entregas.map(function (en) { return R.fmtData(en.data) + ': ' + R.itensEntrega(en) + ' = ' + R.fmtR(en.total); }).join('\n') : '') +
-    '\n\nPagamento: ' + R.linhasPagamento(d).join('; ') +
-    (d.parcelas.length ? '\n' + d.parcelas.map(function (p) { return p.numero + 'ª parcela: ' + R.fmtData(p.vencimento) + ' – ' + R.fmtR(p.valor); }).join('\n') : '') +
     '\n\nPor favor, confira e responda se está tudo certo para emitirmos a nota fiscal.';
   return t;
 };
